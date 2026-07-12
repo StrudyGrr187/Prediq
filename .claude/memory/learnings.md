@@ -13,6 +13,10 @@
   prüft das; die Regel feuert sonst falsch auf DOM-Globals.
 - **Tech:** Tailwind v4 `@theme` kann in einem Workspace-Package liegen und per
   `@import` in die App geholt werden → Design-Tokens haben eine Single Source.
+- **Supabase:** Tabellen aus eigenen Migrations bekommen lokal KEINE
+  Default-Grants — ohne explizites `grant ... to service_role/authenticated/anon`
+  scheitern selbst Service-Role-Zugriffe mit 42501. Grants gehören ans Ende
+  jeder Schema-Migration; RLS gated darüber.
 - **Architektur:** Edge Functions können keine Workspace-Pakete importieren —
   der SIWS-Message-Builder existiert deshalb doppelt (shared + functions/_shared),
   der Vitest-Test pinnt das kanonische Format.

@@ -221,5 +221,12 @@ create policy notifications_select_own on public.notifications
 create policy notifications_update_own on public.notifications
   for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
 
+-- ========================================================== grants
+-- Explicit grants — RLS gates row access on top of these.
+grant usage on schema public to anon, authenticated, service_role;
+grant all on all tables in schema public to service_role;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant select on all tables in schema public to anon;
+
 -- Realtime for live leaderboards (Phase 2 consumes this).
 alter publication supabase_realtime add table public.scores;
