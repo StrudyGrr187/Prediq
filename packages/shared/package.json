@@ -1,0 +1,21 @@
+{
+  "name": "@prediq/shared",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./design-tokens/theme.css": "./src/design-tokens/theme.css",
+    "./design-tokens": "./src/design-tokens/tokens.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.0"
+  }
+}

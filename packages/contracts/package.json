@@ -1,0 +1,9 @@
+{
+  "name": "@prediq/contracts",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Anchor program league_pool — scaffolded in Phase 3. See README.md.",
+  "scripts": {
+    "test": "echo 'contracts: no tests yet (Phase 3)'"
+  }
+}

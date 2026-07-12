@@ -1,0 +1,43 @@
+/*
+ * Prediq design tokens — single source of truth.
+ * Consumed by apps/web via `@import '@prediq/shared/design-tokens/theme.css'`
+ * inside the Tailwind entry CSS, so the @theme block below feeds Tailwind v4.
+ * JS-side values live in tokens.ts and must stay in sync.
+ */
+@theme {
+  /* Surfaces — deep blue-anthracite, never pure black */
+  --color-bg: #0b0e14;
+  --color-surface: #11151f;
+  --color-surface-raised: #161b28;
+  --color-glass: rgba(255, 255, 255, 0.04);
+  --color-glass-border: rgba(255, 255, 255, 0.08);
+
+  /* Text */
+  --color-ink: #e8ecf4;
+  --color-ink-dim: #9aa3b5;
+  --color-ink-faint: #5c6474;
+
+  /* Single primary accent — used sparingly */
+  --color-accent: #4c7dff;
+  --color-accent-hover: #6b93ff;
+  --color-accent-soft: rgba(76, 125, 255, 0.12);
+
+  /* Semantic — only for win/loss and points */
+  --color-win: #34d39b;
+  --color-loss: #f4587a;
+
+  /* Typography */
+  --font-display: 'Clash Display', 'Switzer', system-ui, sans-serif;
+  --font-sans: 'Switzer', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', monospace;
+
+  /* Motion — UI feedback 150–250ms, spring-like easing */
+  --ease-spring: cubic-bezier(0.32, 0.72, 0.24, 1);
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+  --duration-slow: 250ms;
+
+  /* Radii */
+  --radius-card: 1rem;
+  --radius-control: 0.625rem;
+}
