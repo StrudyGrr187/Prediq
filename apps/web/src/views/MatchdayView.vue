@@ -32,10 +32,17 @@ const bound = computed(() => props.competitionId !== null && !!props.season)
 // polls so the waiting state resolves the moment the sync lands.
 const binding = useLeagueBindingStatus(() => props.leagueId, { enabled: () => bound.value })
 
+// The schedule pull for a bound league hasn't completed yet. Depends only on
+// the binding query — the fixtures query below derives its poll interval from
+// this, so it must not reference fixturesQuery (circular otherwise).
+const syncPending = computed(
+  () => binding.data.value?.bound === true && binding.data.value.schedule_synced_at === null,
+)
+
 const fixturesQuery = useFixtures(
   () => props.competitionId,
   () => props.season,
-  () => (waitingForSync.value ? 30_000 : false),
+  () => (syncPending.value ? 30_000 : false),
 )
 const predictionsQuery = usePredictions(() => props.leagueId)
 
@@ -45,11 +52,8 @@ const now = useNow()
 
 const fixtures = computed<Fixture[]>(() => fixturesQuery.data.value ?? [])
 
-// Bound, the schedule pull hasn't completed yet, and nothing has arrived — show
-// the "spielplan wird geladen" waiting state instead of the static empty state.
-const syncPending = computed(
-  () => binding.data.value?.bound === true && binding.data.value.schedule_synced_at === null,
-)
+// Bound, sync pending, and nothing has arrived — show the "spielplan wird
+// geladen" waiting state instead of the static empty state.
 const waitingForSync = computed(
   () =>
     bound.value &&

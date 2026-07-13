@@ -11,3 +11,6 @@ supabase/functions/.env
 coverage/
 *.tsbuildinfo
 .vite/
+
+# Screenshot-Reviews (lokal)
+.screenshots-*/

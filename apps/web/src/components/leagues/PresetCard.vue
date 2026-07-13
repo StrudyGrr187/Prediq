@@ -16,7 +16,9 @@ const emit = defineEmits<{ select: [value: string] }>()
   <label
     class="glass flex cursor-pointer items-start gap-3 rounded-(--radius-control) p-4 transition-[border-color,background-color,opacity] duration-(--duration-fast) has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-(--color-accent)"
     :class="
-      checked ? 'border-(--color-accent) bg-(--color-accent-soft)' : 'opacity-70 hover:opacity-100'
+      checked
+        ? '!border-(--color-accent) !bg-(--color-accent-soft)'
+        : 'opacity-70 hover:opacity-100'
     "
   >
     <input

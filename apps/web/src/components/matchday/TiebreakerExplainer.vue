@@ -9,7 +9,7 @@ const props = defineProps<{
 }>()
 
 const parts = computed(() => [
-  `${props.exactHits} exakte Treffer`,
+  `${props.exactHits} ${props.exactHits === 1 ? 'exakter' : 'exakte'} Treffer`,
   `${props.goalDiffHits} Tordifferenz-Treffer`,
   `${props.tendencyHits} Tendenz-Treffer`,
 ])

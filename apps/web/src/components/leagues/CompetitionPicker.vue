@@ -23,7 +23,10 @@ const emit = defineEmits<{ 'update:modelValue': [value: number | null] }>()
 
 const groupName = useId()
 
-/** Country → competitions, preserving the catalog order of first appearance. */
+/**
+ * Country → competitions. Deutschland leads (primary audience), europäische
+ * Wettbewerbe close the list, everything else is alphabetical in between.
+ */
 const groups = computed(() => {
   const map = new Map<string, Competition[]>()
   for (const c of props.competitions) {
@@ -31,7 +34,8 @@ const groups = computed(() => {
     list.push(c)
     map.set(c.country, list)
   }
-  return [...map.entries()]
+  const weight = (country: string) => (country === 'Deutschland' ? 0 : country === 'Europa' ? 2 : 1)
+  return [...map.entries()].sort(([a], [b]) => weight(a) - weight(b) || a.localeCompare(b, 'de'))
 })
 
 function select(id: number) {
@@ -65,7 +69,7 @@ function clear() {
           class="glass flex min-h-14 cursor-pointer items-center gap-3 rounded-(--radius-control) px-3.5 py-3 transition-[border-color,background-color,opacity] duration-(--duration-fast) has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-(--color-accent)"
           :class="
             modelValue === c.competition_id
-              ? 'border-(--color-accent) bg-(--color-accent-soft)'
+              ? '!border-(--color-accent) !bg-(--color-accent-soft)'
               : 'opacity-80 hover:opacity-100'
           "
         >

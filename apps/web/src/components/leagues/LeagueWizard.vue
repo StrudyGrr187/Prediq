@@ -253,7 +253,7 @@ const mobilePreviewOpen = ref(false)
                 <p class="text-sm font-medium text-(--color-ink-dim)">Sportart</p>
                 <div class="mt-1.5">
                   <span
-                    class="glass inline-flex items-center gap-2 rounded-(--radius-control) border-(--color-accent) bg-(--color-accent-soft) px-3.5 py-2.5 text-sm font-medium"
+                    class="glass inline-flex items-center gap-2 rounded-(--radius-control) !border-(--color-accent) !bg-(--color-accent-soft) px-3.5 py-2.5 text-sm font-medium"
                   >
                     Fußball
                   </span>
