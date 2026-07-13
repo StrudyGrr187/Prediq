@@ -2,7 +2,10 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2022"],
-    "types": []
+    "types": [],
+    // Tests import the Deno Edge Function copies by their .ts path (Deno needs
+    // the extension); noEmit makes this safe for tsc.
+    "allowImportingTsExtensions": true
   },
   "include": ["src/**/*.ts"]
 }

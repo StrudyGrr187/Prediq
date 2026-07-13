@@ -49,7 +49,7 @@ function onCreated(payload: CreatedPayload) {
           :name="created.card.name"
           :description="created.card.description"
           :sport="created.card.sport"
-          :season="created.card.season"
+          :competition-name="created.card.competitionName"
           :member-count="1"
           :max-members="created.card.maxMembers"
           :scoring-ruleset="created.card.scoringRuleset"

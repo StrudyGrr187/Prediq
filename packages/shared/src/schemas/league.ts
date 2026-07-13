@@ -104,6 +104,9 @@ export const createLeagueInputSchema = z.object({
     .nullable()
     .default(null),
   sport: z.string().default('football'),
+  // Competition + season are set together from the catalog (never free text):
+  // the wizard's picker fills both, or leaves both null ("assign later").
+  competition_id: z.number().int().nullable().default(null),
   season: z
     .string()
     .trim()

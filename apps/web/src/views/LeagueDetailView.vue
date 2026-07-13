@@ -3,13 +3,18 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { presetLabelFor } from '@prediq/shared'
 import { useAuthStore } from '@/stores/auth'
-import { useLeague, useRemoveMember } from '@/composables/useLeagues'
+import { useLeague, useLeagueBindingStatus, useRemoveMember } from '@/composables/useLeagues'
+import { useScores } from '@/composables/useMatchday'
 import type { LeagueMember } from '@/lib/leagues'
 import GradientAvatar from '@/components/GradientAvatar.vue'
 import Btn from '@/components/Btn.vue'
 import MemberRow from '@/components/leagues/MemberRow.vue'
 import InviteShareSheet from '@/components/leagues/InviteShareSheet.vue'
+import CompetitionBadge from '@/components/leagues/CompetitionBadge.vue'
+import CompetitionBindSheet from '@/components/leagues/CompetitionBindSheet.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import MatchdayView from '@/views/MatchdayView.vue'
+import LeaderboardTable from '@/components/matchday/LeaderboardTable.vue'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -17,19 +22,48 @@ const auth = useAuthStore()
 const id = computed(() => String(route.params.id ?? ''))
 const league = useLeague(id)
 const remove = useRemoveMember(id)
+const scores = useScores(id)
+const binding = useLeagueBindingStatus(id, { enabled: () => !!league.data.value })
 
 const sheetOpen = ref(false)
+const bindSheetOpen = ref(false)
 const removingId = ref<string | null>(null)
+
+type Tab = 'overview' | 'matchday' | 'leaderboard'
+const tab = ref<Tab>('matchday')
+const tabs: { key: Tab; label: string }[] = [
+  { key: 'matchday', label: 'Spieltag' },
+  { key: 'leaderboard', label: 'Tabelle' },
+  { key: 'overview', label: 'Übersicht' },
+]
 
 const isAdmin = computed(() => !!auth.user && league.data.value?.creator_id === auth.user.id)
 
+const currentUserId = computed(() => auth.user?.id ?? null)
+
+const myScore = computed(() => {
+  const row = scores.data.value?.find((s) => s.user_id === currentUserId.value)
+  return row ? { rank: row.rank, points: row.points } : null
+})
+
 const sportLabel: Record<string, string> = { football: 'Fußball' }
+
+const competition = computed(() => league.data.value?.competition ?? null)
+const isBound = computed(() => competition.value !== null)
+const hasPredictions = computed(() => binding.data.value?.has_predictions ?? false)
+
+/** Admin may bind an unassigned league; may change only while no tips exist. */
+const canAssign = computed(() => isAdmin.value && !isBound.value)
+const canChange = computed(() => isAdmin.value && isBound.value && !hasPredictions.value)
+const changeLocked = computed(() => isAdmin.value && isBound.value && hasPredictions.value)
 
 const meta = computed(() => {
   const l = league.data.value
   if (!l) return ''
   const parts = [sportLabel[l.sport] ?? l.sport]
-  if (l.season) parts.push(l.season)
+  // Bound leagues show the competition name; the raw season ("2025") is noise.
+  if (l.competition) parts.push(l.competition.name)
+  else if (l.season) parts.push(l.season)
   parts.push(`${l.members.length}/${l.max_members} Mitglieder`)
   return parts.join(' · ')
 })
@@ -128,9 +162,59 @@ async function onRemove(userId: string) {
         {{ league.data.value.description }}
       </p>
 
-      <div class="mt-8 grid gap-6 md:grid-cols-[1fr_260px]">
+      <!-- Tabs -->
+      <nav
+        class="mt-6 flex gap-1 border-b border-(--color-glass-border)"
+        aria-label="Liga-Bereiche"
+      >
+        <button
+          v-for="t in tabs"
+          :key="t.key"
+          type="button"
+          class="relative -mb-px px-3 py-2.5 text-sm font-medium transition-colors duration-(--duration-fast)"
+          :class="
+            tab === t.key
+              ? 'border-b-2 border-(--color-accent) text-(--color-ink)'
+              : 'border-b-2 border-transparent text-(--color-ink-dim) hover:text-(--color-ink)'
+          "
+          :aria-current="tab === t.key ? 'page' : undefined"
+          @click="tab = t.key"
+        >
+          {{ t.label }}
+        </button>
+      </nav>
+
+      <!-- Spieltag -->
+      <section v-show="tab === 'matchday'" class="mt-6">
+        <MatchdayView
+          :league-id="league.data.value.id"
+          :competition-id="league.data.value.competition_id"
+          :season="league.data.value.season"
+          :competition="competition"
+          :current-user-id="currentUserId"
+          :my-score="myScore"
+          :is-admin="isAdmin"
+          @bind="bindSheetOpen = true"
+        />
+      </section>
+
+      <!-- Tabelle -->
+      <section v-show="tab === 'leaderboard'" class="mt-6">
+        <div v-if="scores.isPending.value" class="flex flex-col gap-1.5">
+          <div
+            v-for="i in 5"
+            :key="i"
+            class="glass h-12 animate-pulse rounded-(--radius-control)"
+            aria-hidden="true"
+          />
+        </div>
+        <LeaderboardTable v-else :rows="scores.data.value ?? []" :current-user-id="currentUserId" />
+      </section>
+
+      <!-- Übersicht -->
+      <section v-show="tab === 'overview'" class="mt-6 grid gap-6 md:grid-cols-[1fr_260px]">
         <!-- Members -->
-        <section>
+        <div>
           <h2 class="text-sm font-semibold text-(--color-ink-dim)">
             Mitglieder · {{ league.data.value.members.length }}
           </h2>
@@ -145,12 +229,57 @@ async function onRemove(userId: string) {
               @remove="onRemove"
             />
           </ul>
-        </section>
+        </div>
 
         <!-- Info -->
         <aside class="md:order-last">
           <div class="glass rounded-(--radius-card) p-4">
             <h2 class="text-sm font-semibold text-(--color-ink-dim)">Liga-Infos</h2>
+
+            <!-- Wettbewerb (first row, own divider) -->
+            <div class="mt-3 border-b border-(--color-glass-border) pb-3">
+              <div class="flex items-center justify-between gap-3">
+                <span class="text-sm text-(--color-ink-dim)">Wettbewerb</span>
+                <Btn v-if="canAssign" variant="ghost" size="sm" @click="bindSheetOpen = true">
+                  Zuordnen
+                </Btn>
+                <Btn v-else-if="canChange" variant="ghost" size="sm" @click="bindSheetOpen = true">
+                  Ändern
+                </Btn>
+              </div>
+              <div class="mt-2.5">
+                <CompetitionBadge
+                  v-if="competition"
+                  :name="competition.name"
+                  :logo-url="competition.logo_url"
+                  :season-label="competition.season_label"
+                  :plate-size="28"
+                />
+                <div v-else class="flex items-center gap-2.5">
+                  <span
+                    class="flex size-7 shrink-0 items-center justify-center rounded-lg bg-white/6 text-(--color-ink-faint)"
+                    aria-hidden="true"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      class="size-4"
+                    >
+                      <path d="M8 21h8m-4-4v4M6 4h12v5a6 6 0 0 1-12 0V4Z" />
+                    </svg>
+                  </span>
+                  <span class="text-sm text-(--color-ink-faint)">Nicht zugeordnet</span>
+                </div>
+              </div>
+              <p v-if="changeLocked" class="mt-2 text-xs text-(--color-ink-faint)">
+                Der Wettbewerb lässt sich nicht mehr ändern — es wurden schon Tipps abgegeben.
+              </p>
+            </div>
+
             <dl class="mt-3 flex flex-col gap-2.5">
               <div
                 v-for="row in infoRows"
@@ -165,7 +294,7 @@ async function onRemove(userId: string) {
             </dl>
           </div>
         </aside>
-      </div>
+      </section>
 
       <InviteShareSheet
         :open="sheetOpen"
@@ -173,6 +302,13 @@ async function onRemove(userId: string) {
         :code="league.data.value.invite_code"
         :is-admin="isAdmin"
         @close="sheetOpen = false"
+      />
+
+      <CompetitionBindSheet
+        :open="bindSheetOpen"
+        :league-id="league.data.value.id"
+        :competition-id="league.data.value.competition_id"
+        @close="bindSheetOpen = false"
       />
     </template>
   </div>

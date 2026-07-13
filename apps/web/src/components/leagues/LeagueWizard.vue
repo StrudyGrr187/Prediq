@@ -9,12 +9,13 @@ import {
 } from '@prediq/shared'
 import { useAuthStore } from '@/stores/auth'
 import { useAuthGate } from '@/composables/useAuthGate'
-import { useCreateLeague } from '@/composables/useLeagues'
+import { useCompetitions, useCreateLeague } from '@/composables/useLeagues'
 import Btn from '@/components/Btn.vue'
 import WalletModal from '@/components/WalletModal.vue'
 import LeagueCard from './LeagueCard.vue'
 import WizardProgress from './WizardProgress.vue'
 import PresetCard from './PresetCard.vue'
+import CompetitionPicker from './CompetitionPicker.vue'
 
 export interface CreatedPayload {
   id: string
@@ -24,6 +25,7 @@ export interface CreatedPayload {
     description: string | null
     sport: string
     season: string | null
+    competitionName: string | null
     scoringRuleset: ScoringRuleset
     maxMembers: number
   }
@@ -35,6 +37,7 @@ const router = useRouter()
 const auth = useAuthStore()
 const gate = useAuthGate()
 const create = useCreateLeague()
+const competitions = useCompetitions()
 
 const STEPS = [
   { key: 'name', title: 'Wie heißt deine Liga?', label: 'Name' },
@@ -52,7 +55,7 @@ const form = reactive({
   name: '',
   description: '',
   sport: 'football',
-  season: '',
+  competitionId: null as number | null,
   presetKey: 'classic' as ScoringPresetKey | 'custom',
   custom: { ...SCORING_PRESETS.classic } as ScoringRuleset,
   maxMembers: 50,
@@ -60,6 +63,12 @@ const form = reactive({
 
 const ruleset = computed<ScoringRuleset>(() =>
   form.presetKey === 'custom' ? form.custom : SCORING_PRESETS[form.presetKey],
+)
+
+/** The competition object behind the current selection (drives season + card). */
+const selectedCompetition = computed(
+  () =>
+    (competitions.data.value ?? []).find((c) => c.competition_id === form.competitionId) ?? null,
 )
 
 const current = computed(() => STEPS[step.value - 1]!)
@@ -128,11 +137,13 @@ function submit() {
 
 async function doCreate() {
   submitError.value = null
+  const competition = selectedCompetition.value
   const input: CreateLeagueInput = {
     name: form.name.trim(),
     description: form.description.trim() === '' ? null : form.description.trim(),
     sport: form.sport,
-    season: form.season.trim() === '' ? null : form.season.trim(),
+    competition_id: competition?.competition_id ?? null,
+    season: competition?.season_api ?? null,
     max_members: form.maxMembers,
     scoring_ruleset: ruleset.value,
   }
@@ -146,6 +157,7 @@ async function doCreate() {
         description: input.description,
         sport: input.sport,
         season: input.season,
+        competitionName: competition?.name ?? null,
         scoringRuleset: input.scoring_ruleset,
         maxMembers: input.max_members,
       },
@@ -251,16 +263,17 @@ const mobilePreviewOpen = ref(false)
                 </div>
               </div>
               <div>
-                <label for="lg-season" class="text-sm font-medium text-(--color-ink-dim)">
-                  Saison <span class="text-(--color-ink-faint)">· optional</span>
-                </label>
-                <input
-                  id="lg-season"
-                  v-model="form.season"
-                  type="text"
-                  maxlength="16"
-                  placeholder="z. B. 2025/26"
-                  class="tabular glass mt-1.5 w-full max-w-48 rounded-(--radius-control) px-3.5 py-2.5 font-(family-name:--font-mono) outline-none focus-visible:border-(--color-accent)/50"
+                <p class="text-sm font-medium text-(--color-ink-dim)">
+                  Wettbewerb <span class="text-(--color-ink-faint)">· optional</span>
+                </p>
+                <p class="mt-1 mb-3 text-xs text-(--color-ink-faint)">
+                  Bestimmt Spielplan und Saison. Du kannst das auch später zuordnen.
+                </p>
+                <CompetitionPicker
+                  v-model="form.competitionId"
+                  :competitions="competitions.data.value ?? []"
+                  :loading="competitions.isPending.value"
+                  skippable
                 />
               </div>
             </div>
@@ -391,7 +404,7 @@ const mobilePreviewOpen = ref(false)
               :name="form.name"
               :description="form.description"
               :sport="form.sport"
-              :season="form.season"
+              :competition-name="selectedCompetition?.name ?? null"
               :member-count="previewMembers.length"
               :max-members="form.maxMembers"
               :scoring-ruleset="ruleset"
@@ -407,7 +420,7 @@ const mobilePreviewOpen = ref(false)
             :name="form.name"
             :description="form.description"
             :sport="form.sport"
-            :season="form.season"
+            :competition-name="selectedCompetition?.name ?? null"
             :member-count="previewMembers.length"
             :max-members="form.maxMembers"
             :scoring-ruleset="ruleset"

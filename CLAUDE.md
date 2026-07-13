@@ -26,11 +26,19 @@ API-Football · Cloudflare Pages · pnpm workspaces.
 - Phase 1 (Ligen ohne Chain) abgeschlossen: Wizard, Invite-Links/-Codes,
   Join-Preview, Detailseite, Admin light — Membership-Writes NUR via
   SECURITY-DEFINER-RPCs (keine INSERT-Policy auf league_members!)
-- Als Nächstes: Phase 2 — Predictions + Scoring (API-Football-Sync, Tipp-UI,
-  Scoring-Cron, Signature-Leaderboard mit Realtime + FLIP)
+- Phase 2 (Predictions + Scoring) abgeschlossen: API-Football-Sync pro
+  Competition, Tipp-UI (Matchday-View + Auto-Save), deterministische
+  Scoring-Kaskade (100 % getestet), Signature-Leaderboard mit Realtime + FLIP.
+  Prediction-Writes NUR via `upsert_prediction` (SECURITY DEFINER).
+- Als Nächstes: Phase 3 — On-Chain-Escrow (Anchor/Devnet)
 
 ## Wichtige Pfade
 
 - SIWS-Message-Format: `packages/shared/src/siws.ts` **und** (Kopie!)
   `supabase/functions/_shared/siws.ts` — immer beide ändern
+- Scoring-Engine: `packages/shared/src/scoring.ts` **und** (Kopie!)
+  `supabase/functions/_shared/scoring.ts` — immer beide ändern; die Parity- +
+  Matrix-Tests in `packages/shared/src/__tests__/scoring*.test.ts` pinnen sie
+- API-Football-Mapping: `supabase/functions/_shared/api-football.ts` (pure,
+  wird direkt aus dem Shared-Vitest getestet)
 - DB-Schema: `supabase/migrations/` · Auth-Flow: `apps/web/src/stores/auth.ts`

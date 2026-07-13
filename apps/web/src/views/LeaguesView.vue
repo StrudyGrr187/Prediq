@@ -18,6 +18,7 @@ const cards = computed(() =>
     description: l.description,
     sport: l.sport,
     season: l.season,
+    competitionName: l.competition?.name ?? null,
     memberCount: l.members.length,
     maxMembers: l.max_members,
     scoringRuleset: l.scoring_ruleset,
@@ -96,7 +97,7 @@ const cards = computed(() =>
         :name="card.name"
         :description="card.description"
         :sport="card.sport"
-        :season="card.season"
+        :competition-name="card.competitionName"
         :member-count="card.memberCount"
         :max-members="card.maxMembers"
         :scoring-ruleset="card.scoringRuleset"

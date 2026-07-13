@@ -1,10 +1,17 @@
 import { z } from 'zod'
 import {
+  competitionEmbedSchema,
+  competitionSchema,
   createLeagueInputSchema,
+  leagueBindingStatusSchema,
   leaguePreviewSchema,
   scoringRulesetSchema,
+  setLeagueCompetitionResultSchema,
+  type Competition,
   type CreateLeagueInput,
+  type LeagueBindingStatus,
   type LeaguePreview,
+  type SetLeagueCompetitionResult,
 } from '@prediq/shared'
 import { supabase } from './supabase'
 
@@ -29,7 +36,10 @@ const leagueWithMembersSchema = z.object({
   name: z.string(),
   description: z.string().nullable(),
   sport: z.string(),
+  competition_id: z.number().int().nullable(),
   season: z.string().nullable(),
+  // Embedded via the leagues.competition_id → competitions FK; null when unbound.
+  competition: competitionEmbedSchema.nullable(),
   max_members: z.number().int(),
   scoring_ruleset: scoringRulesetSchema,
   invite_code: z.string(),
@@ -42,7 +52,7 @@ export type LeagueMember = z.infer<typeof memberSchema>
 export type LeagueWithMembers = z.infer<typeof leagueWithMembersSchema>
 
 const LEAGUE_WITH_MEMBERS_SELECT =
-  'id, creator_id, name, description, sport, season, max_members, scoring_ruleset, invite_code, status, created_at, members:league_members(joined_at, user:users(id, wallet_address, username, avatar_url))'
+  'id, creator_id, name, description, sport, competition_id, season, max_members, scoring_ruleset, invite_code, status, created_at, competition:competitions(competition_id, name, country, logo_url, season_label), members:league_members(joined_at, user:users(id, wallet_address, username, avatar_url))'
 
 // ------------------------------------------------------------------ errors
 
@@ -55,6 +65,13 @@ const RPC_ERROR_COPY: Record<string, string> = {
   not_authenticated: 'Bitte zuerst dein Wallet verbinden.',
   not_creator: 'Das darf nur der Liga-Admin.',
   cannot_remove_creator: 'Den Liga-Admin kannst du nicht entfernen.',
+  league_not_found: 'Liga nicht gefunden.',
+  not_member: 'Du bist nicht in dieser Liga.',
+  unknown_competition: 'Diesen Wettbewerb kennen wir nicht.',
+  has_predictions: 'Der Wettbewerb lässt sich nicht mehr ändern — es wurden schon Tipps abgegeben.',
+  sync_failed: 'Der Spielplan konnte nicht angestoßen werden. Versuch es gleich nochmal.',
+  invalid_name: 'Der Name braucht 3 bis 64 Zeichen.',
+  invalid_description: 'Die Beschreibung ist zu lang.',
 }
 
 /** Error carrying a stable RPC code so views can branch (e.g. already_member). */
@@ -137,6 +154,7 @@ export async function createLeague(
       name: parsed.name,
       description: parsed.description,
       sport: parsed.sport,
+      competition_id: parsed.competition_id,
       season: parsed.season,
       max_members: parsed.max_members,
       scoring_ruleset: parsed.scoring_ruleset,
@@ -166,6 +184,26 @@ export async function rotateInviteCode(leagueId: string): Promise<string> {
   return z.string().parse(data)
 }
 
+/**
+ * Update a league's presentational settings (name, description) — creator only,
+ * via the SECURITY DEFINER RPC. The open UPDATE policy on `leagues` was dropped,
+ * so this is the ONLY sanctioned write path for these columns; competition_id /
+ * season / invite_code have their own guarded RPCs.
+ */
+export async function updateLeagueSettings(
+  leagueId: string,
+  name: string,
+  description: string | null,
+): Promise<void> {
+  const client = requireClient()
+  const { error } = await client.rpc('update_league_settings', {
+    p_league_id: leagueId,
+    p_name: name,
+    p_description: description,
+  })
+  if (error) throw toLeagueError(error.message)
+}
+
 /** Remove a member from a league (creator only). */
 export async function removeMember(leagueId: string, userId: string): Promise<void> {
   const client = requireClient()
@@ -174,6 +212,56 @@ export async function removeMember(leagueId: string, userId: string): Promise<vo
     p_user_id: userId,
   })
   if (error) throw toLeagueError(error.message)
+}
+
+// ------------------------------------------------------- competition binding
+
+/** The active competition catalog — the picker's data source + whitelist. */
+export async function fetchCompetitions(): Promise<Competition[]> {
+  const client = requireClient()
+  const { data, error } = await client
+    .from('competitions')
+    .select('competition_id, name, country, logo_url, season_api, season_label, is_active')
+    .eq('is_active', true)
+    .order('competition_id', { ascending: true })
+  if (error) throw toLeagueError(error.message)
+  return z.array(competitionSchema).parse(data ?? [])
+}
+
+/** Bind (or rebind) a league to a competition — creator only, via RPC. */
+export async function setLeagueCompetition(
+  leagueId: string,
+  competitionId: number,
+): Promise<SetLeagueCompetitionResult> {
+  const client = requireClient()
+  const { data, error } = await client.rpc('set_league_competition', {
+    p_league_id: leagueId,
+    p_competition_id: competitionId,
+  })
+  if (error) throw toLeagueError(error.message)
+  return setLeagueCompetitionResultSchema.parse(data)
+}
+
+/** Binding + sync status for a league (member-gated RPC). */
+export async function fetchLeagueBindingStatus(leagueId: string): Promise<LeagueBindingStatus> {
+  const client = requireClient()
+  const { data, error } = await client.rpc('league_binding_status', { p_league_id: leagueId })
+  if (error) throw toLeagueError(error.message)
+  return leagueBindingStatusSchema.parse(data)
+}
+
+/**
+ * Ask the server to pull this league's fixture schedule. The client can't call
+ * sync-fixtures directly (CRON_SECRET); this thin edge function verifies the
+ * creator and triggers it server-side. Best-effort — the 12h throttle + cron
+ * back it up, so callers may ignore failures without losing the binding.
+ */
+export async function requestLeagueSync(leagueId: string): Promise<void> {
+  const client = requireClient()
+  const { error } = await client.functions.invoke('request-league-sync', {
+    body: { league_id: leagueId },
+  })
+  if (error) throw new LeagueError('sync_failed')
 }
 
 /** Invite link shown/copied in the share sheet and success screen. */

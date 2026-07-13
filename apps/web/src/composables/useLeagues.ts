@@ -3,12 +3,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import type { CreateLeagueInput } from '@prediq/shared'
 import {
   createLeague,
+  fetchCompetitions,
   fetchLeague,
+  fetchLeagueBindingStatus,
   fetchLeaguePreview,
   fetchMyLeagues,
   joinLeagueByCode,
   removeMember,
+  requestLeagueSync,
   rotateInviteCode,
+  setLeagueCompetition,
 } from '@/lib/leagues'
 import { useAuthStore } from '@/stores/auth'
 
@@ -17,6 +21,8 @@ export const leagueKeys = {
   mine: () => [...leagueKeys.all, 'mine'] as const,
   detail: (id: string) => [...leagueKeys.all, 'detail', id] as const,
   preview: (code: string) => ['league-preview', code] as const,
+  binding: (id: string) => [...leagueKeys.all, 'binding', id] as const,
+  competitions: () => ['competitions'] as const,
 }
 
 /** Grid of leagues the signed-in user belongs to. */
@@ -78,6 +84,60 @@ export function useRotateInviteCode() {
     mutationFn: (leagueId: string) => rotateInviteCode(leagueId),
     onSuccess: (_code, leagueId) => {
       void qc.invalidateQueries({ queryKey: leagueKeys.detail(leagueId) })
+    },
+  })
+}
+
+/** The active competition catalog — picker data source (rarely changes). */
+export function useCompetitions() {
+  return useQuery({
+    queryKey: leagueKeys.competitions(),
+    queryFn: fetchCompetitions,
+    staleTime: 60 * 60 * 1000,
+  })
+}
+
+/**
+ * Binding + sync status for a league. While a bound league's schedule pull is
+ * still pending, poll so the matchday waiting state resolves without a reload.
+ */
+export function useLeagueBindingStatus(
+  leagueId: MaybeRefOrGetter<string>,
+  options: { enabled?: MaybeRefOrGetter<boolean> } = {},
+) {
+  const auth = useAuthStore()
+  return useQuery({
+    queryKey: computed(() => leagueKeys.binding(toValue(leagueId))),
+    queryFn: () => fetchLeagueBindingStatus(toValue(leagueId)),
+    enabled: computed(
+      () => auth.isAuthenticated && (options.enabled ? toValue(options.enabled) : true),
+    ),
+    refetchInterval: (query) => {
+      const data = query.state.data
+      return data?.bound && data.schedule_synced_at === null ? 30_000 : false
+    },
+  })
+}
+
+export function useSetLeagueCompetition(leagueId: MaybeRefOrGetter<string>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (competitionId: number) => setLeagueCompetition(toValue(leagueId), competitionId),
+    onSuccess: () => {
+      const id = toValue(leagueId)
+      void qc.invalidateQueries({ queryKey: leagueKeys.detail(id) })
+      void qc.invalidateQueries({ queryKey: leagueKeys.binding(id) })
+      void qc.invalidateQueries({ queryKey: leagueKeys.mine() })
+    },
+  })
+}
+
+export function useRequestLeagueSync() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (leagueId: string) => requestLeagueSync(leagueId),
+    onSettled: (_d, _e, leagueId) => {
+      void qc.invalidateQueries({ queryKey: leagueKeys.binding(leagueId) })
     },
   })
 }

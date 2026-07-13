@@ -71,3 +71,170 @@
   (hier durch Session-Limit unterbrochen) sind aber ein Kostenrisiko; bei absehbar
   großem Scope (10 Komponenten + Migration + Views in einem Rutsch) den Senior-Dev-Auftrag
   vorab in 2 kleinere Teilaufträge splitten (z. B. "DB + RPCs" / "UI-Komponenten + Views").
+
+## Phase 2 — Predictions + Scoring (2026-07-13)
+
+**Entscheidung:** ✅ Ship it (mit Backlog für Phase 2.1, siehe unten)
+
+**Was gut lief:**
+
+- Das RLS-Drop+RPC-Muster aus Phase 1 ("keine offene INSERT/UPDATE-Policy, alle
+  Membership-/Prediction-Writes nur via SECURITY-DEFINER-RPC mit serverseitigem
+  Kickoff-Lock-Check") wurde diesmal von Anfang an befolgt, ohne dass der Reviewer
+  es einfordern musste. Das Learning aus Phase 1 hat direkt gewirkt — genau der
+  Zweck dieser Datei. Weiter so: bei JEDER neuen Tabelle mit User-Writes zuerst
+  fragen "RPC oder offene Policy?", Default ist RPC.
+- Scoring-Engine als pure Funktion (Single Source in `packages/shared` + gepinnter
+  Deno-Kopie) mit 100 % Coverage-Threshold und einem Parity-Test, der beide
+  Implementierungen gegeneinander pinnt, ist ein robustes Pattern für Code, der
+  Geld verteilt und aus Architekturgründen doppelt existieren muss (Edge Functions
+  können keine Workspace-Packages importieren). Als Standard für jede zukünftige
+  Money-Logic übernehmen.
+- QA hat die Migration live via `supabase db reset` + Kickoff-Lock- und
+  Reopen-Szenarien (Verlegung) end-to-end gegen echte RPC-Calls getestet statt nur
+  zu mocken — dadurch kam der Build mit 0 QA-Fix-Runden durch. Bestätigt das
+  Phase-1-Learning "Postgres-Funktionen/RLS immer live testen".
+
+**Was beim nächsten Mal anders laufen soll:**
+
+- Senior Dev: Nicht-reaktive Zeit-Reads in Vue (`Date.now()` direkt in einem
+  `computed`) sind eine wiederkehrende Falle bei allem, das auf Kickoff-Lock/
+  Countdown/Reveal basiert — der Reviewer musste das diesmal fangen
+  (`isFixtureOpen` feuerte beim Erreichen von Countdown 0 clientseitig nie neu).
+  Ab sofort: JEDE zeitbasierte UI-Bedingung geht über ein reaktives `useNow()`-Tick
+  (Composable existiert jetzt in diesem Repo), nie über einen rohen `Date.now()`-
+  Read in `computed`/Template. Reviewer soll das gezielt als Checklist-Punkt prüfen,
+  sooft eine Deadline/Lock/Countdown-Logik im Diff auftaucht.
+- Senior Dev: `.env.example` bei JEDER neuen Env-Var (hier: CRON_SECRET + weitere
+  Edge-Function-Keys) im selben Commit pflegen, nicht erst wenn der Reviewer es
+  bemerkt. Das ist jetzt der zweite Fund dieser Art im Projekt (siehe CLAUDE.md-Regel
+  ".env.example pflegen") — beim Anlegen einer neuen Env-Var sofort miterledigen,
+  nicht als Nachgedanke behandeln.
+- Reviewer: Weiter so mit dem Muster "kritischer Fund → 1 gezielte Fix-Runde →
+  verifizieren → approve", statt bei Nice-to-fixes den Loop unnötig zu verlängern.
+  Genau richtig kalibriert in dieser Phase (1 Runde, beide Blocker real und beide
+  sauber gefixt).
+
+**Technische Notizen für später:**
+
+- Vue-Reaktivität: `Date.now()`/`new Date()` innerhalb eines `computed` ist NICHT
+  reaktiv — Vue trackt keine Zeit-Dependency. Für Countdown/Lock/Reveal-Logik immer
+  über ein tickendes `ref` (z. B. `useNow()` mit `setInterval`) lesen, das im
+  computed als Dependency erscheint.
+- Scoring-Kaskade (Prediq-Standard): exact(4) → goal_diff(3, NUR wenn kein Remis!)
+  → tendency(2). Der Remis-Sonderfall bei goal_diff ist der klassische Bug-Ort —
+  Pflicht-Testfall in jeder Scoring-Änderung.
+- Money-kritischer Code, der aus Architekturgründen doppelt existieren muss (Shared-
+  Package + Edge-Function-Kopie), braucht einen Parity-Test, der beide Implementierungen
+  gegen dieselben Fixtures laufen lässt — sonst drifted die Kopie unbemerkt.
+- CRON_SECRET-Vergleich sollte timing-safe sein (`crypto.timingSafeEqual` o. Ä.),
+  nicht `===`/String-Vergleich — aktuell offen, siehe Backlog unten.
+- `previous_rank` für das ▲/▼-Leaderboard-Delta wird nur für tatsächlich geänderte
+  Zeilen neu geschrieben — bei Ties/Nicht-Änderungen kann der Wert stale werden.
+  Beim nächsten Scoring-Refactor: entweder jede Zeile pro Lauf neu schreiben oder
+  Delta serverseitig statt aus altem `previous_rank` berechnen.
+
+**Backlog / Nice-to-fixes für Phase 2.1 (nicht blockierend, kein Scoring-/Write-Risiko):**
+
+1. `previous_rank`-Staleness beim ▲/▼-Delta im Leaderboard (score-leagues schreibt
+   nur geänderte Zeilen) — siehe technische Notiz oben.
+2. `useAutoSaveTip`: Error-Pfad kann Nutzereingabe nach einem fehlgeschlagenen Save
+   verwerfen, weil der initiale Watch den `'error'`-State nicht guarded.
+3. CRON_SECRET-Vergleich in den Edge Functions ist nicht timing-safe.
+4. Reveal-RLS ist rein zeitbasiert (Kickoff-Zeitpunkt) — bei verlegten Spielen
+   (Postponement) werden fremde Tipps ggf. vorzeitig sichtbar, weil die Verlegung
+   die Lock-Zeit ändert, die RLS-Policy aber (vermutlich) am ursprünglichen
+   Kickoff-Zeitstempel hängt. Vor Phase 3 prüfen, ob Reveal-Policy auf denselben
+   dynamischen Lock-Mechanismus wie der Kickoff-Lock selbst umgestellt werden muss.
+5. Cron-Scheduling (pg_cron für `sync-fixtures`/`score-leagues`) ist als
+   Deployment-Aufgabe noch nicht eingerichtet — vor Produktivbetrieb nachholen.
+
+## Phase 2.1 — Wettbewerb-Zuordnung für Ligen (2026-07-13)
+
+**Entscheidung:** ✅ Ship it (mit Backlog unten, keiner der Punkte ist Scoring-/Write-/Security-kritisch)
+
+**Was gut lief:**
+
+- Visionärs "dreifache Single Source" (`competitions`-Tabelle als RPC-Whitelist +
+  Picker-Datenquelle + Season-Mapping in einem) hat verhindert, dass Frontend und
+  Backend unterschiedliche Vorstellungen von gültigen Wettbewerben/Saisons entwickeln —
+  guter Default für jedes künftige Nachschlage-/Whitelist-Problem: eine Tabelle,
+  drei Verbraucher, keine Kopien.
+- Der Sync-Trigger-Pattern ("dünne user-authentifizierte Edge Function ruft intern
+  den privilegierten Sync an, `CRON_SECRET` bleibt serverseitig") ist eine saubere
+  Wiederverwendung des Prinzips aus Phase 2 (Money-kritische Secrets nie Richtung
+  Client) — als Standardmuster übernehmen, sobald ein User-Flow einen sonst
+  Cron-only-Prozess anstoßen soll.
+- Design hat `CompetitionBadge` konsequent als einzige Render-Quelle für
+  Wettbewerb-Chips wiederverwendet (Wizard, Detailseite, Bind-Sheet) statt
+  Duplikate — reduziert Drift-Risiko, gleiches Prinzip wie die Scoring-Parity-Regel,
+  nur auf UI-Ebene.
+- QA hat den Angriffspfad nicht nur gegen die neuen RPCs getestet, sondern aktiv
+  versucht, sie über eine ALTE Policy zu umgehen (REST-PATCH direkt auf
+  `competition_id`) — genau die Live-Angriffs-Denke, die in Phase 1 als Standard
+  festgelegt wurde, hat hier den einzigen wirklich kritischen Bug gefunden.
+
+**Was beim nächsten Mal anders laufen soll:**
+
+- **Kernproblem dieser Phase:** Beide Blocker (Fix-Loop A: alte
+  `leagues_update_creator`-Policy umging den Rebind-Guard; Fix-Loop B: fehlendes
+  Row-Locking im Rebind-Guard, TOCTOU-Race) waren exakt die zwei Checklisten-Punkte,
+  die in den Phase-1- und Phase-1-Race-Learnings bereits wortwörtlich stehen
+  ("Gibt es eine bestehende INSERT/UPDATE/DELETE-Policy, die die neue Funktion
+  umgeht?" und "`select ... for update` vor jedem Check-then-Write"). Sie wurden
+  trotzdem erst von QA/Reviewer gefunden statt beim Bauen. Grund: Der Senior Dev
+  liest `learnings.md` offenbar als allgemeine Orientierung zu Beginn, wendet die
+  Punkte aber nicht als konkrete, abhakbare Schritte auf JEDE neue Migration/RPC an.
+  **Ab sofort verbindlich:** Der Senior Dev führt bei jeder Migration, die eine
+  bestehende Tabelle berührt ODER einen Check-then-Write-Pfad einführt, direkt im
+  PR/Commit eine kurze explizite Selbstprüfung durch (z. B. als Kommentarblock in
+  der Migration oder im Übergabe-Text an QA):
+  1. `select * from pg_policies where tablename = '<table>'` (oder `\d+`) ausführen
+     und jede bestehende Policy einzeln gegen den neuen SECURITY-DEFINER-Pfad prüfen.
+  2. Jede Funktion, die "prüfe Zustand X, dann schreibe abhängig davon" macht, MUSS
+     `for update`/`for share` auf der geprüften Zeile haben — das ist keine
+     Optimierung, sondern Pflichtbestandteil, bevor die Funktion als fertig gilt.
+     Diese zwei Schritte sind jetzt keine Nice-to-have-Erinnerung mehr, sondern gehören
+     in den Build-Feature-Ablauf als Bau-Zeit-Gate, nicht als QA-Fangnetz.
+- Reviewer/QA: Weiter so mit "1 gezielter Fix pro Runde, danach re-verifizieren" —
+  aber die Tatsache, dass beide Runden dieselbe bereits dokumentierte Fehlerklasse
+  betrafen, ist ein Signal an den CEO/Orchestrator: Wenn ein Learnings-Punkt zwei
+  Phasen in Folge real auftritt, sollte er beim nächsten Kickoff des Senior Dev
+  explizit als Pflicht-Zitat im Auftrag mitgegeben werden, nicht nur implizit über
+  "lies learnings.md" vorausgesetzt werden.
+
+**Technische Notizen für später:**
+
+- Rebind-/Guard-Pattern für "ändere Zuordnung nur wenn abhängiger Zustand leer ist"
+  (hier: `competition_id` nur änderbar bei 0 Predictions) braucht IMMER `select ...
+for update` auf der geänderten Zeile UND — falls der abhängige Zustand in einer
+  anderen Tabelle liegt und gleichzeitig neu entstehen kann (hier: `predictions`) —
+  zusätzlich `for share`/`for update` auf dem Insert-Pfad in dieser anderen Tabelle,
+  sonst reicht das Lock auf der einen Seite nicht, um die Race zu schließen.
+- Alte Phase-0/1-Policies auf Tabellen, die später RPC-only-Write-Pfade bekommen,
+  sterben nicht automatisch mit — sie müssen aktiv gedroppt werden, sobald ein
+  Feld über eine neue RPC-Guard-Logik läuft, sonst bleibt ein REST-PATCH-Schlupfloch
+  parallel zum RPC bestehen (zweiter Fund dieser Art nach Phase 1, siehe dort).
+- Saison-Seed-Daten für Devnet-Testing sollten sich nicht an die "aktuelle reale
+  Saison" binden, wenn das Ziel end-to-end-testbare, in der Zukunft liegende
+  Fixtures sind — sonst korrelieren Systemdatum und Seed-Daten zufällig und der
+  Tipp-Flow wird unbemerkt untestbar (siehe Backlog Punkt 1 unten).
+
+**Backlog / Nice-to-fixes (nicht blockierend):**
+
+1. Seed-Season `'2025'` liegt bei aktuellem Systemdatum (Juli 2026) für alle
+   gesäten Ligen bereits vollständig hinter dem Kickoff-Zeitpunkt — der Tipp-Flow
+   ist auf Devnet dadurch aktuell nicht end-to-end spielbar. Vor dem nächsten
+   Feature-Test: Seed auf eine Season/Fixtures mit garantiert zukünftigem Kickoff
+   umstellen (z. B. synthetische Testliga mit Fixture-Daten relativ zu `now()`
+   statt fixem Saison-Label).
+2. `canChange`-Flackern in `LeagueDetailView`: Zustand zeigt kurz einen falschen
+   Wert, bevor der `league_binding_status`-Ladevorgang abgeschlossen ist — Skeleton/
+   Loading-Guard ergänzen, bis der Bindungsstatus sicher geladen ist.
+3. `request-league-sync` hat keinen Fetch-Timeout gegen den externen Sync-Aufruf —
+   bei einem hängenden Downstream-Call blockiert die Funktion unbegrenzt; Timeout +
+   sauberer Fehlerpfad ergänzen.
+4. (fortlaufend aus Phase 2) `previous_rank`-Staleness, `useAutoSaveTip`-Error-Pfad,
+   nicht-timing-safe CRON_SECRET-Vergleich, zeitbasierte Reveal-RLS bei
+   Postponements, fehlendes pg_cron-Scheduling — weiterhin offen, siehe Phase-2-
+   Abschnitt oben.

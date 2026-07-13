@@ -15,6 +15,8 @@ const props = withDefaults(
     description?: string | null
     sport?: string
     season?: string | null
+    /** When bound, the competition name replaces the raw season in the meta. */
+    competitionName?: string | null
     memberCount: number
     maxMembers: number
     scoringRuleset: ScoringRuleset
@@ -29,6 +31,7 @@ const props = withDefaults(
     description: null,
     sport: 'football',
     season: null,
+    competitionName: null,
     members: () => [],
     isAdmin: false,
   },
@@ -38,7 +41,8 @@ const sportLabel: Record<string, string> = { football: 'Fußball' }
 
 const meta = computed(() => {
   const parts = [sportLabel[props.sport ?? 'football'] ?? props.sport]
-  if (props.season) parts.push(props.season)
+  if (props.competitionName) parts.push(props.competitionName)
+  else if (props.season) parts.push(props.season)
   parts.push(`${props.memberCount}/${props.maxMembers}`)
   return parts.join(' · ')
 })
