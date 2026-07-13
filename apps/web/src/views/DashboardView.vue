@@ -2,22 +2,26 @@
 import { computed } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useWalletStore } from '@/stores/wallet'
+import { useMyLeagues } from '@/composables/useLeagues'
 import WalletButton from '@/components/WalletButton.vue'
 
 const wallet = useWalletStore()
 const auth = useAuthStore()
+const leagues = useMyLeagues()
+
+const leagueCount = computed(() => leagues.data.value?.length ?? 0)
 
 const steps = computed(() => [
   { label: 'Wallet verbinden', done: wallet.connected },
   { label: 'Mit Signatur anmelden', done: auth.isAuthenticated },
-  { label: 'Liga erstellen & Freunde einladen', done: false, phase: 'Phase 1' },
+  { label: 'Liga erstellen & Freunde einladen', done: leagueCount.value > 0 },
 ])
 
-const stats = [
-  { label: 'Aktive Ligen', value: '0' },
+const stats = computed(() => [
+  { label: 'Aktive Ligen', value: String(leagueCount.value) },
   { label: 'Offene Tipps', value: '0' },
   { label: 'Preispool gesamt', value: '0 $' },
-]
+])
 </script>
 
 <template>
@@ -71,12 +75,6 @@ const stats = [
           </span>
           <span :class="step.done ? 'text-(--color-ink-dim) line-through' : ''">
             {{ step.label }}
-          </span>
-          <span
-            v-if="step.phase"
-            class="rounded-full bg-white/6 px-2 py-0.5 text-[11px] text-(--color-ink-faint)"
-          >
-            {{ step.phase }}
           </span>
         </li>
       </ol>

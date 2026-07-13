@@ -36,6 +36,7 @@ Supabase-Session. Kein Passwort, keine E-Mail.
 
 ## Phasen
 
-0. ✅ Fundament: Monorepo, Tokens, App-Shell, Wallet + SIWS
-1. Ligen (ohne Chain) · 2. Predictions + Scoring + Live-Leaderboard ·
-2. On-Chain-Preispool (Devnet) · 4. Social + Polish
+- Phase 0 ✅ Fundament: Monorepo, Tokens, App-Shell, Wallet + SIWS
+- Phase 1 ✅ Ligen ohne Chain: Wizard, Invite-Links/-Codes, Join-Preview, Detailseite
+- Phase 2 Predictions + Scoring + Live-Leaderboard
+- Phase 3 On-Chain-Preispool (Devnet) · Phase 4 Social + Polish

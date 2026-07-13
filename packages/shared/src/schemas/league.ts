@@ -48,3 +48,87 @@ export const leagueSchema = z.object({
 export type League = z.infer<typeof leagueSchema>
 export type LeagueStatus = z.infer<typeof leagueStatusSchema>
 export type ScoringRuleset = z.infer<typeof scoringRulesetSchema>
+
+/**
+ * Scoring presets offered in the create-league wizard.
+ * - classic: Kicktipp default (4/3/2).
+ * - winner: "Nur Sieger" — every hit type scores the same, so only the tendency
+ *   (who wins/draw) ever matters; exact score and goal difference give nothing extra.
+ * - risk: "Risiko" — steep reward for nailing the exact result, little for tendency.
+ * See DECISIONS.md (Phase 1) for the rationale.
+ */
+export const SCORING_PRESETS = {
+  classic: { exact: 4, goal_diff: 3, tendency: 2 },
+  winner: { exact: 2, goal_diff: 2, tendency: 2 },
+  risk: { exact: 6, goal_diff: 2, tendency: 1 },
+} as const satisfies Record<string, ScoringRuleset>
+
+export type ScoringPresetKey = keyof typeof SCORING_PRESETS
+
+/** German labels for each preset, plus the custom ("Anpassen") escape hatch. */
+export const SCORING_PRESET_LABELS: Record<ScoringPresetKey | 'custom', string> = {
+  classic: 'Klassisch',
+  winner: 'Nur Sieger',
+  risk: 'Risiko',
+  custom: 'Anpassen',
+}
+
+/** Resolve which preset a ruleset matches, or 'custom' if none does. */
+export function presetKeyFor(ruleset: ScoringRuleset): ScoringPresetKey | 'custom' {
+  for (const key of Object.keys(SCORING_PRESETS) as ScoringPresetKey[]) {
+    const p = SCORING_PRESETS[key]
+    if (
+      p.exact === ruleset.exact &&
+      p.goal_diff === ruleset.goal_diff &&
+      p.tendency === ruleset.tendency
+    ) {
+      return key
+    }
+  }
+  return 'custom'
+}
+
+/** Human label for a ruleset, e.g. "Klassisch" or "Anpassen". */
+export function presetLabelFor(ruleset: ScoringRuleset): string {
+  return SCORING_PRESET_LABELS[presetKeyFor(ruleset)]
+}
+
+/** Wizard input for creating a league (buy-in is fixed to 0 in Phase 1). */
+export const createLeagueInputSchema = z.object({
+  name: z.string().trim().min(3).max(64),
+  description: z
+    .string()
+    .trim()
+    .max(500)
+    .transform((v) => (v.length === 0 ? null : v))
+    .nullable()
+    .default(null),
+  sport: z.string().default('football'),
+  season: z
+    .string()
+    .trim()
+    .max(16)
+    .transform((v) => (v.length === 0 ? null : v))
+    .nullable()
+    .default(null),
+  max_members: z.number().int().min(2).max(500).default(50),
+  scoring_ruleset: scoringRulesetSchema,
+})
+
+export type CreateLeagueInput = z.infer<typeof createLeagueInputSchema>
+
+/** Limited, non-sensitive league preview returned by the `get_league_preview` RPC. */
+export const leaguePreviewSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  description: z.string().nullable(),
+  sport: z.string(),
+  season: z.string().nullable(),
+  member_count: z.number().int(),
+  max_members: z.number().int(),
+  scoring_ruleset: scoringRulesetSchema,
+  status: leagueStatusSchema,
+  creator_username: z.string().nullable(),
+})
+
+export type LeaguePreview = z.infer<typeof leaguePreviewSchema>

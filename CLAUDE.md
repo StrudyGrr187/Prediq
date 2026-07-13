@@ -23,7 +23,11 @@ API-Football · Cloudflare Pages · pnpm workspaces.
 ## Status
 
 - Phase 0 (Fundament) abgeschlossen: Monorepo, Schema + RLS, SIWS-Auth, App-Shell
-- Als Nächstes: Phase 1 — Ligen ohne Chain (Erstellen-Flow, Invite-Links, Detailseite)
+- Phase 1 (Ligen ohne Chain) abgeschlossen: Wizard, Invite-Links/-Codes,
+  Join-Preview, Detailseite, Admin light — Membership-Writes NUR via
+  SECURITY-DEFINER-RPCs (keine INSERT-Policy auf league_members!)
+- Als Nächstes: Phase 2 — Predictions + Scoring (API-Football-Sync, Tipp-UI,
+  Scoring-Cron, Signature-Leaderboard mit Realtime + FLIP)
 
 ## Wichtige Pfade
 

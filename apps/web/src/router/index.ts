@@ -16,6 +16,24 @@ export const router = createRouter({
       meta: { title: 'Meine Ligen' },
     },
     {
+      path: '/ligen/neu',
+      name: 'league-create',
+      component: () => import('@/views/CreateLeagueView.vue'),
+      meta: { title: 'Liga erstellen', layout: 'bare' },
+    },
+    {
+      path: '/ligen/:id',
+      name: 'league-detail',
+      component: () => import('@/views/LeagueDetailView.vue'),
+      meta: { title: 'Liga' },
+    },
+    {
+      path: '/join/:code',
+      name: 'join',
+      component: () => import('@/views/JoinView.vue'),
+      meta: { title: 'Liga beitreten', layout: 'bare' },
+    },
+    {
       path: '/entdecken',
       name: 'discover',
       component: () => import('@/views/DiscoverView.vue'),
