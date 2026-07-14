@@ -143,8 +143,11 @@
    `season_label` → UI „2026/27"). Public-read nur für `authenticated` (RLS
    `using(true)`); Writes ausschließlich service_role. Seed: Bundesliga (78), 2. Bundesliga (79), Premier League (39), La Liga (140), Serie A (135),
    Champions League (2), Logos via `media.api-sports.io`. Season devnet-weit auf
-   `2026`/`2026/27` gepinnt (Saison mit anstehenden Spielen, damit der
-   Tipp-Flow end-to-end spielbar ist) — beim Saisonwechsel hier zentral anpassen.
+   `2024`/`2024/25` gepinnt: Der API-Football-**Free-Plan liefert nur die
+   Saisons 2022–2024** (live verifiziert 2026-07-13) — mit 2024 ist der
+   komplette Sync-/Scoring-Pfad mit echten Ergebnissen testbar. Der Tipp-Flow
+   (zukünftige Anstöße) braucht entweder einen bezahlten Plan (dann hier
+   zentral auf die laufende Saison umstellen) oder lokale Test-Fixtures.
 
 2. **Whitelist auch am Creation-Pfad per FK.** `leagues.competition_id` bekommt
    eine FK auf `competitions.competition_id`. Damit schlägt schon der direkte

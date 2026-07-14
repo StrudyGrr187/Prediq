@@ -26,12 +26,12 @@ create policy competitions_select on public.competitions
 -- Seed the leagues we support on devnet. Logos come from API-Football media.
 insert into public.competitions (competition_id, name, country, logo_url, season_api, season_label)
 values
-  (78,  'Bundesliga',      'Deutschland', 'https://media.api-sports.io/football/leagues/78.png',  '2026', '2026/27'),
-  (79,  '2. Bundesliga',   'Deutschland', 'https://media.api-sports.io/football/leagues/79.png',  '2026', '2026/27'),
-  (39,  'Premier League',  'England',     'https://media.api-sports.io/football/leagues/39.png',  '2026', '2026/27'),
-  (140, 'La Liga',         'Spanien',     'https://media.api-sports.io/football/leagues/140.png', '2026', '2026/27'),
-  (135, 'Serie A',         'Italien',     'https://media.api-sports.io/football/leagues/135.png', '2026', '2026/27'),
-  (2,   'Champions League','Europa',      'https://media.api-sports.io/football/leagues/2.png',   '2026', '2026/27')
+  (78,  'Bundesliga',      'Deutschland', 'https://media.api-sports.io/football/leagues/78.png',  '2024', '2024/25'),
+  (79,  '2. Bundesliga',   'Deutschland', 'https://media.api-sports.io/football/leagues/79.png',  '2024', '2024/25'),
+  (39,  'Premier League',  'England',     'https://media.api-sports.io/football/leagues/39.png',  '2024', '2024/25'),
+  (140, 'La Liga',         'Spanien',     'https://media.api-sports.io/football/leagues/140.png', '2024', '2024/25'),
+  (135, 'Serie A',         'Italien',     'https://media.api-sports.io/football/leagues/135.png', '2024', '2024/25'),
+  (2,   'Champions League','Europa',      'https://media.api-sports.io/football/leagues/2.png',   '2024', '2024/25')
 on conflict (competition_id) do nothing;
 
 -- FK closes the whitelist at the creation insert path too: a league can only
