@@ -44,6 +44,11 @@ const leagueWithMembersSchema = z.object({
   scoring_ruleset: scoringRulesetSchema,
   invite_code: z.string(),
   status: z.string(),
+  // Phase 3 escrow: buy-in in USDC base units + escrow address (paid leagues).
+  buy_in_lamports: z.number().int().min(0),
+  on_chain_address: z.string().nullable(),
+  settled_tx: z.string().nullable(),
+  cancelled_tx: z.string().nullable(),
   created_at: z.string(),
   members: z.array(memberSchema),
 })
@@ -52,7 +57,7 @@ export type LeagueMember = z.infer<typeof memberSchema>
 export type LeagueWithMembers = z.infer<typeof leagueWithMembersSchema>
 
 const LEAGUE_WITH_MEMBERS_SELECT =
-  'id, creator_id, name, description, sport, competition_id, season, max_members, scoring_ruleset, invite_code, status, created_at, competition:competitions(competition_id, name, country, logo_url, season_label), members:league_members(joined_at, user:users(id, wallet_address, username, avatar_url))'
+  'id, creator_id, name, description, sport, competition_id, season, max_members, scoring_ruleset, invite_code, status, buy_in_lamports, on_chain_address, settled_tx, cancelled_tx, created_at, competition:competitions(competition_id, name, country, logo_url, season_label), members:league_members(joined_at, user:users(id, wallet_address, username, avatar_url))'
 
 // ------------------------------------------------------------------ errors
 
@@ -72,6 +77,12 @@ const RPC_ERROR_COPY: Record<string, string> = {
   sync_failed: 'Der Spielplan konnte nicht angestoßen werden. Versuch es gleich nochmal.',
   invalid_name: 'Der Name braucht 3 bis 64 Zeichen.',
   invalid_description: 'Die Beschreibung ist zu lang.',
+  paid_league: 'Diese Liga hat einen Einsatz — bitte über die Zahlung beitreten.',
+  not_paid_league: 'Diese Liga hat keinen Einsatz.',
+  not_on_chain: 'Diese Liga ist noch nicht bereit für Zahlungen.',
+  invalid_tx: 'Die Zahlung konnte nicht bestätigt werden.',
+  invalid_state: 'Das geht in diesem Zustand der Liga nicht.',
+  already_claimed: 'Du hast bereits abgeholt.',
 }
 
 /** Error carrying a stable RPC code so views can branch (e.g. already_member). */
@@ -262,6 +273,33 @@ export async function requestLeagueSync(leagueId: string): Promise<void> {
     body: { league_id: leagueId },
   })
   if (error) throw new LeagueError('sync_failed')
+}
+
+// ------------------------------------------------------------ paid / escrow
+
+/**
+ * Record a paid membership AFTER the on-chain buy-in tx is confirmed. The chain
+ * is the source of truth (Member PDA); this mirrors the join for RLS + the
+ * leaderboard. Never called before `connection.confirmTransaction` resolves.
+ */
+export async function confirmPaidJoin(leagueId: string, txSignature: string): Promise<string> {
+  const client = requireClient()
+  const { data, error } = await client.rpc('confirm_paid_join', {
+    p_league_id: leagueId,
+    p_tx_signature: txSignature,
+  })
+  if (error) throw toLeagueError(error.message)
+  return z.uuid().parse(data)
+}
+
+/** Record a confirmed winnings/refund claim (set-once, idempotent on the tx). */
+export async function recordClaim(leagueId: string, txSignature: string): Promise<void> {
+  const client = requireClient()
+  const { error } = await client.rpc('record_claim', {
+    p_league_id: leagueId,
+    p_tx_signature: txSignature,
+  })
+  if (error) throw toLeagueError(error.message)
 }
 
 /** Invite link shown/copied in the share sheet and success screen. */

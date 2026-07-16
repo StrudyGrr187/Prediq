@@ -238,3 +238,146 @@ for update` auf der geänderten Zeile UND — falls der abhängige Zustand in ei
    nicht-timing-safe CRON_SECRET-Vergleich, zeitbasierte Reveal-RLS bei
    Postponements, fehlendes pg_cron-Scheduling — weiterhin offen, siehe Phase-2-
    Abschnitt oben.
+
+## Phase 3 — On-Chain-Preispool (2026-07-16)
+
+**Entscheidung:** ✅ Ship it als Phase-3-Fundament, ABER mit verbindlichem
+Phase-3.1-Pflichtticket (siehe Backlog unten), das VOR dem ersten echten
+Devnet-Durchlauf des bezahlten Flows abgearbeitet sein muss. Begründung: Der
+Anchor-Kern (Betragsberechnung on-chain, Claim-Muster, State-Guards, 12
+Angriffstests) ist real getestet und hält dem Audit stand; die zwei kritischen
+Reviewer-Funde liegen in der Peripherie und sind aktuell nicht ausnutzbar, weil
+der bezahlte Flow mangels Lifecycle-Wiring (`create_league`/`lock_league`/
+`cancel_league` haben keinen Aufrufer im Web) end-to-end gar nicht auslösbar
+ist. "Nachbessern jetzt" hätte hier nur Peripherie-Code für einen Flow gehärtet,
+der noch gar nicht scharf geschaltet ist — das Pflichtticket VOR Live-Schaltung
+ist der richtige Kompromiss zwischen Sorgfalt und Over-Engineering an einer noch
+inerten Stelle.
+
+**Was gut lief:**
+
+- Visionärs Kernentscheidung "Authority bestimmt WER gewinnt, nie WIEVIEL"
+  (Programm berechnet Payouts selbst aus on-chain Splits, `floor` + Checked-Math,
+  Rundungsrest deterministisch an Platz 1) ist ein starkes, wiederholbares Muster
+  für jedes künftige Zentrale-Authority-Design: der Blast-Radius einer
+  kompromittierten/böswilligen Authority bleibt auf "falsche Gewinner" begrenzt,
+  nie auf "beliebiger Betrag". Als Standard für jedes weitere On-Chain-Feature
+  mit zentraler Autorität übernehmen.
+- Claim-Muster statt Push (Gewinner holt selbst ab, trägt eigene Rent) hat das
+  erwartete Compute-Limit-/ATA-Problem eines Massen-Transfers von vornherein
+  vermieden — Architekturentscheidung hat sich im Test bestätigt (kein Sonderfall
+  für fehlende ATAs nötig).
+- QA hat vor dem eigentlichen Testen zuerst festgestellt, dass die
+  Anchor-Toolchain lokal nie installiert war, sie selbst installiert und DANN
+  getestet — dadurch kam heraus, dass das Programm gar nicht kompilierte (3 echte
+  Rust-Fehler in genau den geldbewegenden Instruktionen) und die 20 "grünen"
+  Tests nie liefen. Das war keine Nebensache, sondern der wertvollste einzelne
+  Schritt dieser Phase: ohne diese Investition wäre nicht kompilierender
+  Geld-Code fast durchgerutscht. Toolchain-Verfügbarkeit für Money-Code (Anchor,
+  Solidity, o. Ä.) ab jetzt aktiv von QA verifizieren, nicht stillschweigend
+  von einer vorherigen Session voraussetzen.
+- Trotz zweier Session-Limit-Unterbrechungen hat der Senior Dev nahtlos an der
+  Abbruchstelle weitergebaut, ohne Kontextverlust/Doppelarbeit — bestätigt, dass
+  das aktuelle Vorgehen (Orchestrator prüft Working Tree nach Wiederaufnahme)
+  für diese Größenordnung an Scope trägt.
+- Reviewer hat trotz nur 0 Fix-Loop-Runden nicht einfach "approved" gestempelt,
+  sondern klar zwischen "kritisch, aber aktuell nicht ausnutzbar" und "PFLICHT
+  vor Live-Schaltung" unterschieden, statt entweder zu blocken oder unter den
+  Tisch fallen zu lassen. Genau die richtige Kalibrierung für Peripherie-Bugs an
+  einem noch inerten Flow.
+
+**Was beim nächsten Mal anders laufen soll:**
+
+- Senior Dev: "Geld-Code, der nie kompiliert/getestet wurde, ist nicht fertig."
+  `anchor build` + `anchor test` (bzw. das Äquivalent im jeweiligen Stack) sind
+  ab sofort Teil der Bau-Zeit-Definition-of-Done, nicht optional/nachgelagert —
+  vor der Übergabe an QA selbst einmal grün laufen lassen, wenn die Toolchain
+  verfügbar ist. Falls die Toolchain lokal fehlt: das explizit im Übergabetext an
+  QA vermerken ("Tests wurden nicht selbst ausgeführt, Toolchain fehlt hier"),
+  statt stillschweigend "20 Tests" zu behaupten, ohne sie gelaufen zu sein.
+- Senior Dev/Reviewer: Tiebreaker/Determinismus bei JEDER Geldverteilung ist jetzt
+  zum ZWEITEN Mal (nach dem Phase-2-Leaderboard-`previous_rank`-Fund) ein
+  Fix-würdiger Fund — hier: `settle-league` sortiert nur nach `rank` ohne
+  Stable-Sort-Tiebreaker, bei Punktegleichstand ist die Auszahlungsreihenfolge
+  nicht-deterministisch. Ab sofort verbindliche Checkliste-Frage bei JEDER
+  Ranking-Query, die Geld/Gewinner ableitet: "Was passiert bei exaktem
+  Gleichstand — ist die Sortierung total geordnet (sekundäres/tertiäres
+  Tie-Break-Feld), oder kann Postgres/das Programm zwei Läufe unterschiedlich
+  sortieren?" Nicht erst der Reviewer soll das finden, das ist jetzt ein
+  bekanntes Muster.
+- Senior Dev: `confirm_paid_join` validiert nur das Tx-SIGNATUR-FORMAT (Regex),
+  nicht die Tx selbst on-chain — das erlaubt einem Client, mit einer beliebigen
+  aber formvalide aussehenden Zeichenkette eine DB-Membership ohne echte Zahlung
+  zu erzeugen. DECISIONS.md hatte das Risiko als "verunreinigt nur das
+  Leaderboard" unterschätzt; der Reviewer hat den echten Blast-Radius gefunden
+  (Fake-Member landet im Scoring, kann in die Top-N rutschen, dort hat er keine
+  on-chain Member-PDA → `settle_league` schlägt für die GESAMTE Liga fehl,
+  inklusive echter Gewinner). Lektion: Bei "Client bestätigt einen On-Chain-Tx"-
+  Mustern reicht Format-Validierung nie — die Instruktion/Tx muss serverseitig
+  gegen die Chain verifiziert werden (Signatur existiert, richtiges Programm,
+  richtige Accounts/Beträge), sonst ist es nur Security-Theater mit Regex.
+- Visionär/CEO: Bei Multi-Phasen-Features mit bewusst inertem Teil-Flow (hier:
+  Paid-Flow ohne Lifecycle-Wiring) das Scope-Ende explizit als "Fundament ohne
+  Aufrufer" benennen UND direkt ein benanntes Folgeticket (Phase X.1) mit
+  Pflicht-Gate anlegen, statt es implizit im Reviewer-Text stehen zu lassen —
+  sonst besteht das Risiko, dass "Ship it" beim nächsten CEO-Review als "fertig"
+  fehlinterpretiert wird, obwohl der Flow nie scharf geschaltet war.
+
+**Technische Notizen für später:**
+
+- Anchor/Toolchain: `anchor build`/der IDL-Build von Anchor 0.30.1 bricht auf
+  modernem Host-`rustc` (≥ 1.80) — `Cargo.lock` pinnt `proc-macro2 = 1.0.94`
+  (ab 1.0.95 fehlt `Span::source_file`, das anchor-syn 0.30.1 braucht) und
+  `rayon = 1.10` (ab 1.11 rustc ≥ 1.80 vorausgesetzt). Workaround für IDL-Build-
+  Fälle: `--skip-build`. Auf macOS zusätzlich `COPYFILE_DISABLE=1` für den
+  Test-Validator. Gilt für jedes künftige Anchor-0.30.x-Setup auf einem
+  aktuellen Host — vor dem nächsten Anchor-Feature direkt mitbringen, nicht neu
+  entdecken.
+- Money-kritisches Ranking-Pattern (zweiter Fund nach Phase 2): jede Query, die
+  Gewinner/Auszahlungsreihenfolge aus einer Rank-/Score-Spalte ableitet, braucht
+  einen expliziten, totalen Tiebreaker (z. B. `order by points desc,
+wallet_address asc`), sonst ist Postgres' Sortierreihenfolge bei Gleichstand
+  implementierungsabhängig und die Geldverteilung nicht reproduzierbar.
+- "Client bestätigt eine On-Chain-Tx per Signatur-String"-Pattern (hier:
+  `confirm_paid_join`, `record_claim`, `update_paid_league_state`) braucht für
+  Prod echte on-chain Verifikation der Signatur (RPC-`getTransaction` + Prüfung
+  von Programm/Accounts/Betrag), nicht nur Format-Validierung — Format-Validierung
+  ist ausschließlich für Devnet mit inertem Flow vertretbar, weil die on-chain
+  Member-PDA der eigentliche Gate für Gelder bleibt.
+- Reward-Farbe im Design-System ist jetzt Grün (`--color-win-strong`/
+  `--color-win-border`), nicht Gold — Casino-Assoziation bewusst vermieden.
+  Farbige Flächen auf `.glass` brauchen `!bg-…`/`!border-…`, sonst frisst die
+  `.glass`-Utility die Farbe (Cascade-Falle, jetzt zweimal aufgetreten, künftig
+  direkt mit `!` ansetzen).
+
+**Backlog Phase 3.1 — PFLICHT vor erstem echten Devnet-E2E-Durchlauf des
+bezahlten Flows (nicht blockierend für den aktuellen Ship, weil der Flow noch
+inert ist, aber vor Scharfschaltung zwingend):**
+
+1. **[KRITISCH]** `settle-league`: sekundärer/tertiärer Tiebreaker im
+   Scores-Ranking ergänzen (z. B. `points desc, wallet_address asc`) — aktuell
+   nicht-deterministische Auszahlungsreihenfolge bei Punktegleichstand.
+2. **[KRITISCH]** `confirm_paid_join` (bzw. eine vorgeschaltete Edge Function
+   nach dem `request-league-sync`-Muster) muss die Buy-in-Tx tatsächlich
+   on-chain verifizieren (Signatur existiert, richtiges Programm, richtiger
+   Member-PDA, richtiger Betrag) statt nur das Signatur-FORMAT zu prüfen —
+   sonst Settlement-DoS durch Fake-Member ohne echte Zahlung.
+3. Lifecycle-Wiring fehlt komplett: `create_league`/`lock_league`/
+   `cancel_league` haben aktuell keinen Aufrufer im Web — vor Live-Schaltung
+   den UI-/Backend-Flow bauen, der bezahlte Ligen tatsächlich on-chain anlegt,
+   sperrt und (im Fehlerfall) storniert.
+4. Ligen mit weniger Mitgliedern als Payout-Splits sind aktuell unsettlebar
+   (kein Cancel-Fallback) — vor Live-Schaltung einen Auto-Cancel-Pfad ergänzen,
+   wenn die Mitgliederzahl beim Join-Deadline unter der Split-Anzahl bleibt.
+5. Settling-Reconciliation: ein Retry nach einer bereits bestätigten
+   on-chain-Tx kann aktuell in einen `NotLocked`-Loop laufen — Recovery-Pfad
+   ergänzen, der den echten On-Chain-State vor einem Retry prüft statt blind
+   erneut zu senden.
+
+**Fortlaufende Altlasten (unverändert offen, siehe frühere Phasen):**
+`previous_rank`-Staleness, `useAutoSaveTip`-Error-Pfad, nicht-timing-safe
+CRON_SECRET-Vergleich (Phase 2/2.1 — Phase 3 hat den timing-safe Vergleich nur
+für `SETTLE_SECRET` nachgezogen, CRON_SECRET selbst weiterhin offen),
+zeitbasierte Reveal-RLS bei Postponements, fehlendes pg_cron-Scheduling,
+`canChange`-Flackern in `LeagueDetailView`, fehlender Fetch-Timeout in
+`request-league-sync`, Seed-Season-Aktualität für end-to-end-Testbarkeit.

@@ -14,6 +14,9 @@ export const colors = {
   accent: '#4c7dff',
   accentHover: '#6b93ff',
   win: '#34d39b',
+  winSoft: 'rgba(52, 211, 155, 0.12)',
+  winStrong: 'rgba(52, 211, 155, 0.16)',
+  winBorder: 'rgba(52, 211, 155, 0.35)',
   loss: '#f4587a',
 } as const
 

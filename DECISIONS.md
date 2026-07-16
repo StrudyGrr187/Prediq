@@ -184,3 +184,105 @@
    pollt die fixtures alle 30 s. Sobald `schedule_synced_at` gesetzt ist (auch
    bei Fehler) und weiterhin 0 Fixtures → statischer Empty-State. Die RPC
    liefert zusätzlich `has_predictions` für den Rebind-Lock in der UI.
+
+## Phase 3 — On-Chain-Preispool (2026-07-14)
+
+**Devnet only. Kein Mainnet-Deploy ohne externes Audit + Rechtsprüfung.**
+
+1. **USDC-Mint (Devnet):** Circle-Devnet-USDC
+   `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` ist der Default in `.env`
+   (`VITE_USDC_MINT` / `POOL_PROGRAM_ID`) und in `Anchor.toml` dokumentiert.
+   Überschreibbar für lokale Tests mit eigenem Mint. **Wichtig:** `buy_in_lamports`
+   in der DB speichert USDC-Base-Units (6 Decimals), NICHT SOL-Lamports — die UI
+   rendert ausschließlich über `formatUsdc(baseUnits)` (nie Base-Units sichtbar).
+
+2. **Programm rechnet Beträge selbst.** `settle_league` bekommt von der
+   `settlement_authority` NUR die Rangfolge (Winner-Pubkeys, beste zuerst). Die
+   Auszahlung ist on-chain `floor(total_pool × split_bps / 10000)` mit
+   Checked-Math; der Rundungsrest geht deterministisch an Platz 1. Splits-Summe
+   == 10000 bps wird bei `create_league` erzwungen. Eine kompromittierte
+   Authority kann Gewinner bestimmen, aber niemals einen beliebigen Betrag
+   auszahlen. Die Off-Chain-Spiegelung (`computePayouts` in `@prediq/shared`) ist
+   byte-genau identisch und per Test gegen `sum == total_pool` gepinnt.
+
+3. **Claim-Muster statt Push.** `settle_league` schreibt nur `claimable_amount`
+   in die Member-PDAs; Gewinner holen selbst ab (`claim_winnings`, eigene
+   ATA-Rent via `init_if_needed`). Refund analog (`cancel_league` →
+   `claim_refund`, exakter Buy-in). Grund: kein Massen-Transfer in einer Tx
+   (Compute-Limit), keine Push-Fehler auf fehlende ATAs, Gewinner trägt die Rent.
+
+4. **State-Enum on-chain** `Open | Locked | Settled | Cancelled`, Guard in jeder
+   Instruktion. Nie settled UND cancelled. `join` nur in Open + vor
+   `join_deadline`; Winner-Claim nur in Settled; Refund-Claim nur in Cancelled.
+
+5. **Authority-/Trust-Modell.** Zentrale Backend-Authority (MVP), die
+   `create_league` **mitsigniert** (bindet eine On-Chain-Liga an die Plattform —
+   eine mit gefälschter Authority erstellte Liga wird schlicht nie abgerechnet)
+   und `lock`/`settle`/`cancel` signiert. Ehrlich im UI kommuniziert
+   („Auszahlung wird von Prediq bestätigt"). Dezentrale/Oracle-Settlement ist
+   Post-MVP.
+
+6. **DB folgt der Chain.** Bei bezahlten Ligen KEIN optimistischer Join: das
+   BuyInSheet bleibt über `confirming` offen und schreibt die Membership erst
+   nach bestätigter Buy-in-Tx (`confirm_paid_join`, tx_signature persistiert,
+   Format geprüft, FOR-UPDATE-Lock gegen Member-Limit-Race). Der freie
+   Join-Flow bleibt 1:1 unverändert; `join_league_by_code` lehnt bezahlte Ligen
+   jetzt mit `paid_league` ab. Claims werden nach Bestätigung via `record_claim`
+   (set-once, idempotent auf dieselbe Tx) gespiegelt. Status `settling→settled`
+   nur durch die service-role Edge Function `settle-league`.
+
+7. **`settle-league` Edge Function.** Server-only Authority-Keypair
+   (`SETTLEMENT_AUTHORITY_SECRET`), timing-safe Secret-Vergleich
+   (`x-settle-secret` via `_shared/secret.ts`, SHA-256 + `timingSafeEqual`),
+   idempotent (bereits `settled` → No-op), Zod-validiert. Settlement-Grundlage:
+   finales `scores`-Ranking (Winner werden serverseitig abgeleitet, nie vom
+   Aufrufer). Guard „alle gewerteten Fixtures final": kein Settlement, solange
+   ein Fixture der Competition+Season noch `scheduled`/`live`/`postponed` ist.
+   Die settle-Instruktion wird in Deno von Hand gebaut (Discriminator + Borsh),
+   ohne Anchor-Runtime.
+
+8. **Web-Client ohne generierte IDL.** `apps/web/src/lib/pool.ts` baut die
+   Instruktionen von Hand (Anchor-Discriminator `sha256("global:<ix>")[..8]` +
+   Borsh) und dekodiert die League-/Member-Accounts per DataView — kein
+   Anchor-Runtime im Bundle. Discriminators + Account-Layout sind gegen
+   `programs/league_pool/src/lib.rs` gepinnt; nach `anchor build` gegen die
+   generierte IDL zu verifizieren. Die Program-ID
+   (`AuyW4yHoXnjGPgfzF9pUSfFHeqoCDnxmN1cFbZNxtvAj`) stammt aus dem committeten
+   `target/deploy`-Keypair und ist über `declare_id!`, `Anchor.toml` und
+   `.env.example` konsistent gehalten; die reale Devnet-Deploy-ID entsteht beim
+   ersten `anchor deploy` (dann `anchor keys sync`). `packages/contracts/Cargo.lock`
+   ist für reproduzierbare Builds committet und pinnt `proc-macro2 = 1.0.94`
+   (ab 1.0.95 ist `Span::source_file` entfernt, das anchor-syn 0.30.1 für den
+   IDL-Build braucht) + `rayon = 1.10` (ab 1.11 rustc ≥ 1.80). `anchor test`
+   läuft mit **20 grünen Tests** (2 Happy-Paths + alle 12 Angriffsfälle inkl.
+   Subcases + Deadline/League-Full-Guards); auf macOS `COPYFILE_DISABLE=1` für
+   den Test-Validator. Details + Host-rustc-Constraint in packages/contracts/README.md.
+
+9. **Reward-Farbe GRÜN, nie Gold/Casino.** Neue Tokens `--color-win-strong`
+   (0.16) + `--color-win-border` (0.35). Farbige Flächen auf `.glass` nutzen
+   `!bg-…`/`!border-…` (sonst frisst `.glass` die Farbe — Cascade-Learning).
+   Vier neue Komponenten: `BuyInSheet`, `PoolPanel`, `ClaimBanner`,
+   `LeagueStatusBadge` (Badge nur für bezahlte Ligen; Nicht-Gewinner bei settled
+   ruhig „Diesmal kein Gewinn", keine Loss-Farbe).
+
+**Bewusst NICHT umgesetzt (Scope-Grenzen):**
+
+- **Kein Rake/Gebühr** — 100 % des Pools gehen an die Gewinner.
+- **Kein Multi-Token** — nur ein Mint (USDC) pro Liga.
+- **Kein Leave-with-Refund** während Open — wer zahlt, ist dabei (Cancel ist der
+  einzige Rückzahlungspfad).
+- **Kein On-Chain-Dispute** — Settlement ist autoritativ (zentrale Authority).
+- **Kein Vault-Close/Rent-Reclaim** — es gibt keine Close-Instruktion, ein Vault
+  kann nie mit Restguthaben geschlossen werden (Rundungsrest geht an Platz 1, der
+  Pool wird durch Claims exakt auf 0 geleert).
+
+**Bekannte offene Härtungspunkte (Devnet-vertretbar, für Prod nachziehen):**
+
+- `confirm_paid_join` prüft das Tx-Signatur-Format + Guards, verifiziert die Tx
+  aber (noch) nicht on-chain. Der on-chain Member-PDA bleibt der harte Gate für
+  Claims — eine DB-Membership ohne Zahlung kann nur das Leaderboard verunreinigen,
+  keine Gelder bewegen. Härtung: dünne Edge Function, die den Member-PDA vor dem
+  RPC-Call verifiziert (Muster wie `request-league-sync`).
+- Der `create_league`-Flow (Authority-Co-Signatur) ist im Web noch nicht als
+  UI-Flow gebaut — Erstellung bezahlter Ligen erfolgt vorerst über einen
+  Backend-/Skript-Pfad; die On-Chain-Instruktion + Tests existieren vollständig.

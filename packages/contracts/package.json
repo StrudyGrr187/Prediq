@@ -1,9 +1,24 @@
 {
   "name": "@prediq/contracts",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
-  "description": "Anchor program league_pool — scaffolded in Phase 3. See README.md.",
+  "description": "Anchor program league_pool — on-chain USDC prize-pool escrow (Devnet only). See README.md.",
   "scripts": {
-    "test": "echo 'contracts: no tests yet (Phase 3)'"
+    "build": "echo 'contracts: run `anchor build` (needs the Anchor/Solana toolchain) — see README.md' && exit 0",
+    "test": "echo 'contracts: run `anchor test` (needs the Anchor/Solana toolchain) — see README.md' && exit 0",
+    "anchor:build": "anchor build",
+    "anchor:test": "anchor test"
+  },
+  "devDependencies": {
+    "@coral-xyz/anchor": "^0.30.1",
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.98.0",
+    "@types/bn.js": "^5.1.5",
+    "@types/chai": "^4.3.16",
+    "@types/mocha": "^10.0.7",
+    "chai": "^4.4.1",
+    "mocha": "^10.7.0",
+    "ts-mocha": "^10.0.0",
+    "typescript": "^5.8.0"
   }
 }

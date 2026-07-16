@@ -132,6 +132,9 @@ export const leaguePreviewSchema = z.object({
   scoring_ruleset: scoringRulesetSchema,
   status: leagueStatusSchema,
   creator_username: z.string().nullable(),
+  // Phase 3: buy-in (USDC base units, 6 decimals) + escrow address for paid leagues.
+  buy_in_lamports: z.number().int().min(0).default(0),
+  on_chain_address: walletAddressSchema.nullable().default(null),
 })
 
 export type LeaguePreview = z.infer<typeof leaguePreviewSchema>

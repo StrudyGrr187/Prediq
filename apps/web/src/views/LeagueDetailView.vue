@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { presetLabelFor } from '@prediq/shared'
+import { formatUsdc, presetLabelFor, type ClaimVariant, type LeagueStatus } from '@prediq/shared'
 import { useAuthStore } from '@/stores/auth'
 import { useLeague, useLeagueBindingStatus, useRemoveMember } from '@/composables/useLeagues'
 import { useScores } from '@/composables/useMatchday'
+import { useClaim, useMemberClaim, usePoolInfo } from '@/composables/usePool'
 import type { LeagueMember } from '@/lib/leagues'
 import GradientAvatar from '@/components/GradientAvatar.vue'
 import Btn from '@/components/Btn.vue'
@@ -12,6 +13,9 @@ import MemberRow from '@/components/leagues/MemberRow.vue'
 import InviteShareSheet from '@/components/leagues/InviteShareSheet.vue'
 import CompetitionBadge from '@/components/leagues/CompetitionBadge.vue'
 import CompetitionBindSheet from '@/components/leagues/CompetitionBindSheet.vue'
+import LeagueStatusBadge from '@/components/leagues/LeagueStatusBadge.vue'
+import PoolPanel from '@/components/leagues/PoolPanel.vue'
+import ClaimBanner from '@/components/leagues/ClaimBanner.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import MatchdayView from '@/views/MatchdayView.vue'
 import LeaderboardTable from '@/components/matchday/LeaderboardTable.vue'
@@ -24,6 +28,50 @@ const league = useLeague(id)
 const remove = useRemoveMember(id)
 const scores = useScores(id)
 const binding = useLeagueBindingStatus(id, { enabled: () => !!league.data.value })
+
+// -------- Phase 3: paid-league escrow (pool panel, status badge, claim) --------
+const isPaid = computed(() => (league.data.value?.buy_in_lamports ?? 0) > 0)
+const hasChain = computed(() => !!league.data.value?.on_chain_address)
+const poolEnabled = computed(() => isPaid.value && hasChain.value)
+const pool = usePoolInfo(id, { enabled: () => poolEnabled.value })
+const memberClaim = useMemberClaim(id, { enabled: () => poolEnabled.value })
+const claim = useClaim(id)
+
+const paidStatus = computed<LeagueStatus | null>(() =>
+  isPaid.value ? ((league.data.value?.status as LeagueStatus) ?? null) : null,
+)
+const chainState = computed(() => pool.data.value?.state ?? null)
+
+/** Which claim (if any) the current user can act on. */
+const claimBanner = computed<{ variant: ClaimVariant; amount: number; claimed: boolean } | null>(
+  () => {
+    if (!isPaid.value) return null
+    const m = memberClaim.data.value
+    const state = chainState.value
+    if (!m || !state) return null
+    if (state === 'settled' && m.claimableAmount > 0) {
+      return { variant: 'win', amount: m.claimableAmount, claimed: m.claimed }
+    }
+    if (state === 'cancelled' && m.buyInPaid > 0) {
+      return { variant: 'refund', amount: m.buyInPaid, claimed: m.claimed }
+    }
+    return null
+  },
+)
+
+/** Settled, but the current member didn't win — a quiet line, never loss-coloured. */
+const settledNoWin = computed(
+  () =>
+    isPaid.value &&
+    chainState.value === 'settled' &&
+    !!memberClaim.data.value &&
+    memberClaim.data.value.claimableAmount === 0,
+)
+
+async function onClaim() {
+  if (!claimBanner.value) return
+  await claim.claim(claimBanner.value.variant)
+}
 
 const sheetOpen = ref(false)
 const bindSheetOpen = ref(false)
@@ -80,19 +128,30 @@ const sortedMembers = computed<LeagueMember[]>(() => {
   })
 })
 
+const payoutLabel = computed(() => {
+  const splits = pool.data.value?.payoutSplits
+  if (splits && splits.length) return splits.map((bps) => Math.round(bps / 100)).join(' / ')
+  return '50 / 30 / 20'
+})
+
 const infoRows = computed(() => {
   const l = league.data.value
   if (!l) return []
-  return [
+  const rows = [
     { label: 'Punktesystem', value: presetLabelFor(l.scoring_ruleset) },
     {
       label: 'Wertung',
       value: `${l.scoring_ruleset.exact} / ${l.scoring_ruleset.goal_diff} / ${l.scoring_ruleset.tendency}`,
       mono: true,
     },
-    { label: 'Buy-in', value: 'Kostenlos' },
-    { label: 'Auszahlung', value: '50 / 30 / 20', mono: true },
+    {
+      label: 'Einsatz',
+      value: isPaid.value ? formatUsdc(l.buy_in_lamports) : 'Kostenlos',
+      mono: isPaid.value,
+    },
+    { label: 'Auszahlung', value: payoutLabel.value, mono: true },
   ]
+  return rows
 })
 
 async function onRemove(userId: string) {
@@ -120,6 +179,25 @@ async function onRemove(userId: string) {
     </EmptyState>
 
     <template v-else>
+      <!-- Claim banner (paid leagues): win / refund / already-claimed -->
+      <ClaimBanner
+        v-if="claimBanner"
+        :variant="claimBanner.variant"
+        :amount="claimBanner.amount"
+        :claimed="claimBanner.claimed"
+        :phase="claim.phase.value"
+        :error-code="claim.errorCode.value"
+        class="mb-5"
+        @claim="onClaim"
+      />
+      <!-- Settled but didn't win: quiet, never loss-coloured -->
+      <p
+        v-else-if="settledNoWin"
+        class="glass mb-5 rounded-(--radius-card) px-4 py-3 text-sm text-(--color-ink-dim)"
+      >
+        Diesmal kein Gewinn — Tabelle ansehen.
+      </p>
+
       <!-- Header -->
       <div class="flex items-start justify-between gap-4">
         <div class="flex min-w-0 items-center gap-4">
@@ -129,11 +207,14 @@ async function onRemove(userId: string) {
             :size="56"
           />
           <div class="min-w-0">
-            <h1
-              class="truncate font-(family-name:--font-display) text-2xl font-semibold md:text-3xl"
-            >
-              {{ league.data.value.name }}
-            </h1>
+            <div class="flex items-center gap-2">
+              <h1
+                class="truncate font-(family-name:--font-display) text-2xl font-semibold md:text-3xl"
+              >
+                {{ league.data.value.name }}
+              </h1>
+              <LeagueStatusBadge v-if="paidStatus" :status="paidStatus" class="shrink-0" />
+            </div>
             <p
               class="tabular mt-1 truncate font-(family-name:--font-mono) text-xs text-(--color-ink-dim)"
             >
@@ -161,6 +242,9 @@ async function onRemove(userId: string) {
       <p v-if="league.data.value.description" class="mt-4 max-w-2xl text-sm text-(--color-ink-dim)">
         {{ league.data.value.description }}
       </p>
+
+      <!-- Prize pool (paid leagues) -->
+      <PoolPanel v-if="isPaid && pool.data.value" :pool="pool.data.value" class="mt-6" />
 
       <!-- Tabs -->
       <nav

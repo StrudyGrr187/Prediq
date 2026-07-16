@@ -22,6 +22,8 @@ const cards = computed(() =>
     memberCount: l.members.length,
     maxMembers: l.max_members,
     scoringRuleset: l.scoring_ruleset,
+    buyIn: l.buy_in_lamports,
+    status: l.status,
     isAdmin: !!auth.user && l.creator_id === auth.user.id,
     members: l.members.map((m) => ({
       seed: m.user.wallet_address,
@@ -103,6 +105,8 @@ const cards = computed(() =>
         :scoring-ruleset="card.scoringRuleset"
         :members="card.members"
         :is-admin="card.isAdmin"
+        :buy-in="card.buyIn"
+        :status="card.status"
         :to="`/ligen/${card.id}`"
       />
     </div>

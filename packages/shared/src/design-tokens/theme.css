@@ -22,8 +22,12 @@
   --color-accent-hover: #6b93ff;
   --color-accent-soft: rgba(76, 125, 255, 0.12);
 
-  /* Semantic — only for win/loss and points */
+  /* Semantic — only for win/loss and points. Reward is GREEN, never gold/casino. */
   --color-win: #34d39b;
+  --color-win-soft: rgba(52, 211, 155, 0.12);
+  /* Stronger win fills for prize surfaces on .glass (need !bg-/!border- overrides). */
+  --color-win-strong: rgba(52, 211, 155, 0.16);
+  --color-win-border: rgba(52, 211, 155, 0.35);
   --color-loss: #f4587a;
 
   /* Typography */

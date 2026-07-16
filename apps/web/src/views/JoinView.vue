@@ -5,7 +5,9 @@ import { LeagueError } from '@/lib/leagues'
 import { useAuthStore } from '@/stores/auth'
 import { useAuthGate } from '@/composables/useAuthGate'
 import { useLeaguePreview, useJoinLeague } from '@/composables/useLeagues'
+import { usePoolInfo } from '@/composables/usePool'
 import LeaguePreview from '@/components/leagues/LeaguePreview.vue'
+import BuyInSheet from '@/components/leagues/BuyInSheet.vue'
 import WalletModal from '@/components/WalletModal.vue'
 import Btn from '@/components/Btn.vue'
 
@@ -19,6 +21,14 @@ const code = computed(() => String(route.params.code ?? ''))
 const preview = useLeaguePreview(code)
 const join = useJoinLeague()
 const joinError = ref<string | null>(null)
+const buyInSheetOpen = ref(false)
+
+/** Paid leagues take the on-chain buy-in flow (BuyInSheet); free ones don't. */
+const isPaid = computed(() => (preview.data.value?.buy_in_lamports ?? 0) > 0)
+const previewId = computed(() => preview.data.value?.id ?? '')
+const pool = usePoolInfo(previewId, {
+  enabled: () => isPaid.value && !!preview.data.value?.on_chain_address,
+})
 
 const previewErrorCopy = computed(() => {
   const err = preview.error.value
@@ -28,6 +38,13 @@ const previewErrorCopy = computed(() => {
 
 function onJoin() {
   joinError.value = null
+  // Paid: gate auth, then open the buy-in sheet (never an optimistic join).
+  if (isPaid.value) {
+    gate.run(() => {
+      buyInSheetOpen.value = true
+    })
+    return
+  }
   gate.run(doJoin)
 }
 
@@ -43,6 +60,11 @@ async function doJoin() {
     }
     joinError.value = e instanceof Error ? e.message : 'Hat nicht geklappt. Nochmal versuchen?'
   }
+}
+
+function onJoined(leagueId: string) {
+  buyInSheetOpen.value = false
+  void router.push(`/ligen/${leagueId}`)
 }
 </script>
 
@@ -91,6 +113,15 @@ async function doJoin() {
       :joining="join.isPending.value"
       :error="joinError"
       @join="onJoin"
+    />
+
+    <BuyInSheet
+      v-if="preview.data.value && isPaid"
+      :open="buyInSheetOpen"
+      :preview="preview.data.value"
+      :pool="pool.data.value ?? null"
+      @close="buyInSheetOpen = false"
+      @joined="onJoined"
     />
 
     <WalletModal :open="gate.modalOpen.value" @close="gate.cancel" />

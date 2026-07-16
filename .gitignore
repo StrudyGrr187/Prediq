@@ -14,3 +14,14 @@ coverage/
 
 # Screenshot-Reviews (lokal)
 .screenshots-*/
+
+# Anchor / Solana build artifacts
+packages/contracts/target/
+packages/contracts/.anchor/
+test-ledger/
+*.so
+
+# Anchor / Solana build artifacts
+packages/contracts/target/
+packages/contracts/.anchor/
+**/test-ledger/

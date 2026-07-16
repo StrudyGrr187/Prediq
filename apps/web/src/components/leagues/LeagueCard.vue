@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { presetLabelFor, type ScoringRuleset } from '@prediq/shared'
+import { formatUsdc, presetLabelFor, type LeagueStatus, type ScoringRuleset } from '@prediq/shared'
 import GradientAvatar from '@/components/GradientAvatar.vue'
+import LeagueStatusBadge from './LeagueStatusBadge.vue'
 import AvatarStack from './AvatarStack.vue'
 
 /**
@@ -22,6 +23,10 @@ const props = withDefaults(
     scoringRuleset: ScoringRuleset
     members?: { seed: string; initial?: string | null; label?: string | null }[]
     isAdmin?: boolean
+    /** Buy-in in USDC base units; > 0 marks a paid league (badge + einsatz chip). */
+    buyIn?: number
+    /** DB status — drives the LeagueStatusBadge on paid leagues. */
+    status?: LeagueStatus | string | null
     /** When set, the whole card becomes a router link. */
     to?: string
   }>(),
@@ -34,6 +39,8 @@ const props = withDefaults(
     competitionName: null,
     members: () => [],
     isAdmin: false,
+    buyIn: 0,
+    status: null,
   },
 )
 
@@ -51,6 +58,12 @@ const preset = computed(() => presetLabelFor(props.scoringRuleset))
 const avatarSeed = computed(() => props.id ?? props.name)
 const displayName = computed(() => props.name.trim() || 'Deine Liga')
 const tag = computed(() => (props.to ? 'RouterLink' : 'div'))
+
+const isPaid = computed(() => (props.buyIn ?? 0) > 0)
+const buyInLabel = computed(() => formatUsdc(props.buyIn ?? 0))
+const paidStatus = computed<LeagueStatus | null>(() =>
+  isPaid.value && props.status ? (props.status as LeagueStatus) : null,
+)
 </script>
 
 <template>
@@ -73,6 +86,7 @@ const tag = computed(() => (props.to ? 'RouterLink' : 'div'))
           >
             Admin
           </span>
+          <LeagueStatusBadge v-if="paidStatus" :status="paidStatus" class="shrink-0" />
         </div>
         <p
           class="tabular mt-0.5 truncate font-(family-name:--font-mono) text-xs text-(--color-ink-dim)"
@@ -90,12 +104,20 @@ const tag = computed(() => (props.to ? 'RouterLink' : 'div'))
       <AvatarStack v-if="members.length" :members="members" :size="26" />
       <span v-else class="text-xs text-(--color-ink-faint)">Noch keine Mitglieder</span>
 
-      <span
-        class="glass shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium text-(--color-ink-dim)"
-        :title="`Wertung ${scoringRuleset.exact}/${scoringRuleset.goal_diff}/${scoringRuleset.tendency}`"
-      >
-        {{ preset }}
-      </span>
+      <div class="flex shrink-0 items-center gap-1.5">
+        <span
+          v-if="isPaid"
+          class="glass tabular rounded-full !border-(--color-win-border) !bg-(--color-win-strong) px-2.5 py-1 font-(family-name:--font-mono) text-[11px] font-medium text-(--color-win)"
+        >
+          {{ buyInLabel }}
+        </span>
+        <span
+          class="glass rounded-full px-2.5 py-1 text-[11px] font-medium text-(--color-ink-dim)"
+          :title="`Wertung ${scoringRuleset.exact}/${scoringRuleset.goal_diff}/${scoringRuleset.tendency}`"
+        >
+          {{ preset }}
+        </span>
+      </div>
     </div>
   </component>
 </template>

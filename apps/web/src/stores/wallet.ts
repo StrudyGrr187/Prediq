@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { PhantomWalletAdapter } from '@solana/wallet-adapter-phantom'
 import { SolflareWalletAdapter } from '@solana/wallet-adapter-solflare'
 import { WalletReadyState, type Adapter } from '@solana/wallet-adapter-base'
+import type { Connection, Transaction, TransactionSignature } from '@solana/web3.js'
 
 export interface WalletOption {
   name: string
@@ -90,5 +91,32 @@ export const useWalletStore = defineStore('wallet', () => {
     return (adapter.signMessage as (m: Uint8Array) => Promise<Uint8Array>)(message)
   }
 
-  return { wallets, publicKey, connected, connecting, error, connect, disconnect, signMessage }
+  /**
+   * Sign + send a transaction through the connected wallet. The adapter fills in
+   * the fee payer and (if unset) a recent blockhash and prompts the user. Used
+   * for the on-chain buy-in and prize/refund claims (Phase 3 escrow).
+   */
+  async function sendTransaction(
+    transaction: Transaction,
+    connection: Connection,
+  ): Promise<TransactionSignature> {
+    const adapter = active.value
+    if (!adapter || !publicKey.value) throw new Error('Keine Wallet verbunden')
+    if (!('sendTransaction' in adapter) || typeof adapter.sendTransaction !== 'function') {
+      throw new Error('Diese Wallet kann keine Transaktionen senden')
+    }
+    return adapter.sendTransaction(transaction, connection)
+  }
+
+  return {
+    wallets,
+    publicKey,
+    connected,
+    connecting,
+    error,
+    connect,
+    disconnect,
+    signMessage,
+    sendTransaction,
+  }
 })
