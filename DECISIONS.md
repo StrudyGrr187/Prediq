@@ -286,3 +286,101 @@
 - Der `create_league`-Flow (Authority-Co-Signatur) ist im Web noch nicht als
   UI-Flow gebaut — Erstellung bezahlter Ligen erfolgt vorerst über einen
   Backend-/Skript-Pfad; die On-Chain-Instruktion + Tests existieren vollständig.
+
+## Phase 3.1 — Bezahlter Flow scharfgeschaltet (Devnet)
+
+10. **Create mit Doppelsignatur + Verify-before-Sign.** Bezahlte Ligen entstehen
+    on-chain nur, wenn die Settlement-Authority `create_league` mit-signiert. Der
+    Client baut die Tx (feePayer = Ersteller, frischer Blockhash unmittelbar vor
+    Co-Sign), die Edge Function `cosign-create-league` VERIFIZIERT byte-genau
+    (genau eine create_league-Ix ans richtige Programm; league_id-Seed, buy_in,
+    payout_splits, max_members, join_deadline == DB-Draft; feePayer == Ersteller
+    == JWT-Wallet; Authority-Slot == unsere Authority; League-PDA deterministisch)
+    und fügt DANN `partialSign(authority)` an. Der Authority-Key liegt AUSSCHLIESS-
+    LICH in der Edge Function, nie im Browser; blind signiert wird nie. Danach
+    Wallet-Signatur → senden → `confirm_league_created` (RPC) flippt draft→open +
+    setzt on_chain_address.
+
+11. **PDA-Seed ist Truth, on_chain_address nur Flag.** Alle geld-relevanten
+    Ableitungen (verify-paid-join, settle-league, lifecycle) leiten die League-
+    /Member-PDA DETERMINISTISCH aus der league_id ab, nie aus der gespeicherten
+    on_chain_address. Ein BEFORE-INSERT-Guard (`enforce_paid_league_draft`) zwingt
+    jede bezahlte Liga beim Insert auf `draft` + `on_chain_address=null`; nur
+    `confirm_league_created` (creator-only, SECURITY DEFINER) darf verknüpfen +
+    öffnen. Eine gefälschte Adresse schadet damit nur der eigenen Liga.
+
+12. **Creator zahlt selbst (kein Auto-Member bei Paid).** Der
+    `add_creator_as_member`-Trigger legt bei bezahlten Ligen KEINE Membership an —
+    der Ersteller zahlt wie alle anderen on-chain in den Pool. Grund: ein
+    DB-Member ohne on-chain Member-PDA würde `settle_league` für die ganze Liga
+    brechen (Fake-Member-DoS-Klasse aus den Learnings).
+
+13. **On-Chain-Verifikation des Beitritts.** `verify-paid-join` liest die
+    kanonische Member-PDA `[league(id), Wallet]` und prüft Existenz + Owner +
+    exakter buy_in, BEVOR `confirm_paid_join` (unter dem User-JWT, auth.uid()
+    intakt) die DB-Membership schreibt. Member-PDA-Existenz ist der harte Gate,
+    nicht das Tx-Format — das Regex in der RPC bleibt nur billige Zweitschranke.
+
+14. **Deterministischer Tiebreaker beim Settlement.** Die Gewinner-Rangfolge
+    kommt aus `get_settlement_winners` (SECURITY DEFINER, service-role only) mit
+    TOTALER Ordnung `points desc, wallet_address asc` — der Join auf users liegt
+    in SQL, weil PostgREST nicht zuverlässig auf eine Fremdspalte sortiert. Ein
+    Gleichstand, der die Auszahlungsgrenze überspannt, wird durch `wallet_address
+asc` reproduzierbar aufgelöst.
+
+15. **Cancel-Fallback + Reconciliation.** settle-league liest VOR dem Senden den
+    on-chain State: bereits Settled/Cancelled → nur DB nachziehen (kein
+    NotLocked-Loop). member_count < payout_splits.length → `cancel_league` statt
+    settle (sonst unsettlebar), alle holen ihren Einsatz zurück. Lock/Cancel
+    laufen über die authority-signierte `league-lifecycle`-Function (creator-JWT
+    prüft Ownership, Tx-Builder serverseitig); der Dev-Settle-Trigger geht über
+    das dünne `request-settle` (Muster wie request-league-sync, SETTLE_SECRET
+    bleibt serverseitig).
+
+16. **Solo-Dev-Testpfad.** Eigener 6-Dezimal-Test-Mint via `VITE_USDC_MINT`
+    (lokales Keypair = Mint-Authority) + `scripts/devnet-setup.mjs`
+    (gen-authority / create-mint / fund). Authority-Secret nur in der Functions-
+    .env (`SETTLEMENT_AUTHORITY_SECRET`), Pubkey als `VITE_SETTLEMENT_AUTHORITY`.
+    `VITE_DEV_LIFECYCLE=true` blendet das technische Dev-Panel ein. Schritt-für-
+    Schritt in packages/contracts/README.md.
+
+**Buy-in-Grenzen:** min 0,50 USDC (500000 Base Units), max 1000 USDC
+(1_000_000_000), 6 Dezimalen. Payout fix 50/30/20 (`DEFAULT_PAYOUT_SPLITS`),
+daher bezahlte Ligen ≥ 3 Plätze. Single Source in
+`packages/shared/src/schemas/pool.ts`.
+
+## Phase 4 — Social + Polish (2026-11-19)
+
+1. **Hardening & Timing-Safe Secrets**:
+   - `CRON_SECRET`-Header-Prüfung nutzt `secretMatches` (SHA-256 + `timingSafeEqual`)
+     in allen Cron-Functions (`sync-fixtures`, `score-leagues`), analog zu `SETTLE_SECRET`.
+   - `previous_rank`-Staleness behoben: Wenn sich mindestens ein Score ändert,
+     schreibt `score-leagues` alle Zeilen der Liga neu, damit Positions-Deltas für
+     stabile Plätze nicht einfrieren. Bleibt alles unverändert, erfolgt kein Write.
+   - `useAutoSaveTip` schützt auch den `error`-Zustand gegen Überschreiben durch
+     Hintergrund-Refetches.
+   - `request-league-sync` hat einen 15s-Timeout via `AbortSignal.timeout(15_000)`
+     mit sauberem 504-Fehlercode.
+   - `LeagueDetailView`: `bindingPending`-Skelett verhindert Flackern beim
+     Laden des Rebind-Status.
+
+2. **User-Stats & Activity-Feed als SECURITY DEFINER RPCs**:
+   - `get_user_stats`: Aggregiert ligübergreifend Punkte, Treffer (Exakt, Differenz, Tendenz),
+     beste Platzierung, aktive Ligen, offene ungetippte Spiele und kumulierten Preispool.
+   - `get_dashboard_feed`: Liefert anstehende Spiele aus allen aktiven Ligen des Nutzers
+     inklusive eigenem Tipp-Status und Countdown.
+   - `get_user_recent_activity`: Liefert beendete Spiele mit Auswertung, Treffer-Kategorie
+     und erreichten Punkten für die Tipp-Historie.
+   - `update_username`: Atomarer Update-Pfad mit Längen-, Zeichen- und Uniqueness-Validierung.
+
+3. **In-App Notifications**:
+   - Realtime-Streaming via Supabase `supabase_realtime` auf `public.notifications`.
+   - DB-Trigger benachrichtigen Liga-Ersteller bei neuen Mitgliedern und alle Mitglieder
+     bei Statusänderungen (`live`, `settled`, `cancelled`).
+   - `NotificationBell` in der AppShell mit Zähler-Badge, relativer Zeitanzeige,
+     Deep-Links zur Liga und `mark_all_notifications_read`-RPC.
+
+4. **Discover & Public Leagues**:
+   - `DiscoverView` mit Live-Suche, Wettbewerbs-Filter und Typ-Filter (Alle / Kostenlos / Mit Einsatz).
+   - Intelligente Weiterleitung: Bestehende Mitglieder springen direkt in `/ligen/:id`
+     (gekennzeichnet mit „Dabei"-Badge), Nicht-Mitglieder zur Join-Vorschau `/join/:code`.

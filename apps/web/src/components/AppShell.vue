@@ -2,6 +2,7 @@
 import { useRoute } from 'vue-router'
 import NavIcon from './NavIcon.vue'
 import WalletButton from './WalletButton.vue'
+import NotificationBell from './NotificationBell.vue'
 
 const route = useRoute()
 
@@ -19,9 +20,12 @@ const nav = [
     <aside
       class="sticky top-0 hidden h-dvh flex-col border-r border-(--color-glass-border) bg-(--color-surface)/60 px-4 py-6 md:flex"
     >
-      <RouterLink to="/" class="px-3 font-(family-name:--font-display) text-xl font-semibold">
-        Prediq<span class="text-(--color-accent)">.</span>
-      </RouterLink>
+      <div class="flex items-center justify-between px-3">
+        <RouterLink to="/" class="font-(family-name:--font-display) text-xl font-semibold">
+          Prediq<span class="text-(--color-accent)">.</span>
+        </RouterLink>
+        <NotificationBell />
+      </div>
 
       <nav class="mt-8 flex flex-col gap-1" aria-label="Hauptnavigation">
         <RouterLink
@@ -51,7 +55,10 @@ const nav = [
       <RouterLink to="/" class="font-(family-name:--font-display) text-lg font-semibold">
         Prediq<span class="text-(--color-accent)">.</span>
       </RouterLink>
-      <WalletButton compact />
+      <div class="flex items-center gap-2">
+        <NotificationBell />
+        <WalletButton compact />
+      </div>
     </header>
 
     <main class="mx-auto w-full max-w-5xl px-4 pt-6 pb-28 md:px-10 md:py-10">

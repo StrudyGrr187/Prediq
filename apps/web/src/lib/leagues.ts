@@ -83,6 +83,13 @@ const RPC_ERROR_COPY: Record<string, string> = {
   invalid_tx: 'Die Zahlung konnte nicht bestätigt werden.',
   invalid_state: 'Das geht in diesem Zustand der Liga nicht.',
   already_claimed: 'Du hast bereits abgeholt.',
+  invalid_address: 'Die Liga-Adresse ist ungültig.',
+  already_created: 'Diese Liga wurde bereits angelegt.',
+  cosign_failed: 'Die Liga konnte nicht vorbereitet werden. Nochmal versuchen?',
+  paid_join_failed: 'Dein Beitritt konnte nicht bestätigt werden. Nochmal versuchen?',
+  lock_failed: 'Die Liga konnte nicht gestartet werden. Nochmal versuchen?',
+  cancel_failed: 'Die Liga konnte nicht abgesagt werden. Nochmal versuchen?',
+  settle_failed: 'Die Abrechnung konnte nicht angestoßen werden. Nochmal versuchen?',
 }
 
 /** Error carrying a stable RPC code so views can branch (e.g. already_member). */
@@ -127,6 +134,41 @@ export async function fetchMyLeagues(): Promise<LeagueWithMembers[]> {
   return z.array(leagueWithMembersSchema).parse(data ?? [])
 }
 
+export interface DiscoverFilters {
+  search?: string
+  competitionId?: number
+  type?: 'all' | 'free' | 'paid'
+}
+
+/** Public leagues available for discovery and joining. */
+export async function fetchDiscoverLeagues(
+  filters?: DiscoverFilters,
+): Promise<LeagueWithMembers[]> {
+  const client = requireClient()
+  let query = client
+    .from('leagues')
+    .select(LEAGUE_WITH_MEMBERS_SELECT)
+    .eq('is_public', true)
+    .in('status', ['open', 'live'])
+    .order('created_at', { ascending: false })
+
+  if (filters?.competitionId) {
+    query = query.eq('competition_id', filters.competitionId)
+  }
+  if (filters?.type === 'free') {
+    query = query.eq('buy_in_lamports', 0)
+  } else if (filters?.type === 'paid') {
+    query = query.gt('buy_in_lamports', 0)
+  }
+  if (filters?.search && filters.search.trim().length > 0) {
+    query = query.ilike('name', `%${filters.search.trim()}%`)
+  }
+
+  const { data, error } = await query
+  if (error) throw toLeagueError(error.message)
+  return z.array(leagueWithMembersSchema).parse(data ?? [])
+}
+
 /** A single league with members, or null if not visible / not found. */
 export async function fetchLeague(id: string): Promise<LeagueWithMembers | null> {
   const client = requireClient()
@@ -148,15 +190,20 @@ export interface CreatedLeague {
 }
 
 /**
- * Insert a league (creator = auth user). The creator's membership is added
- * atomically by the `leagues_add_creator_member` trigger — no second write.
+ * Insert a league (creator = auth user). For FREE leagues the creator's
+ * membership is added atomically by the trigger. For PAID leagues the trigger
+ * skips that (the creator pays into the pool like everyone else), the DB guard
+ * forces status='draft' + no on_chain_address, and `join_deadline` is stored so
+ * the co-sign verification can match the on-chain args byte for byte.
  */
 export async function createLeague(
   input: CreateLeagueInput,
   creatorId: string,
+  joinDeadlineUnix?: number,
 ): Promise<CreatedLeague> {
   const client = requireClient()
   const parsed = createLeagueInputSchema.parse(input)
+  const isPaid = parsed.buy_in_lamports > 0
 
   const { data, error } = await client
     .from('leagues')
@@ -169,8 +216,10 @@ export async function createLeague(
       season: parsed.season,
       max_members: parsed.max_members,
       scoring_ruleset: parsed.scoring_ruleset,
-      buy_in_lamports: 0,
-      status: 'open',
+      buy_in_lamports: parsed.buy_in_lamports,
+      status: isPaid ? 'draft' : 'open',
+      join_deadline:
+        isPaid && joinDeadlineUnix ? new Date(joinDeadlineUnix * 1000).toISOString() : null,
     })
     .select('id, invite_code')
     .single()
@@ -300,6 +349,77 @@ export async function recordClaim(leagueId: string, txSignature: string): Promis
     p_tx_signature: txSignature,
   })
   if (error) throw toLeagueError(error.message)
+}
+
+/**
+ * Ask the backend to co-sign the paid league's create tx. The function verifies
+ * the instruction byte for byte against the DB draft league, then adds the
+ * settlement-authority's partial signature. Returns the tx (base64) to sign+send.
+ */
+export async function cosignCreateLeague(leagueId: string, txBase64: string): Promise<string> {
+  const client = requireClient()
+  const { data, error } = await client.functions.invoke('cosign-create-league', {
+    body: { league_id: leagueId, tx: txBase64 },
+  })
+  if (error || !data?.tx) throw new LeagueError('cosign_failed')
+  return z.string().min(1).parse(data.tx)
+}
+
+/**
+ * Flip a paid draft league to 'open' and record its escrow address AFTER the
+ * co-signed create tx confirms. Also the reconciliation path ("verknüpfen").
+ */
+export async function confirmLeagueCreated(
+  leagueId: string,
+  onChainAddress: string,
+  txSignature: string,
+): Promise<void> {
+  const client = requireClient()
+  const { error } = await client.rpc('confirm_league_created', {
+    p_league_id: leagueId,
+    p_on_chain_address: onChainAddress,
+    p_tx_signature: txSignature,
+  })
+  if (error) throw toLeagueError(error.message)
+}
+
+/**
+ * Verify a buy-in ON-CHAIN (Member PDA existence + amount + owner) and record
+ * the DB membership. Replaces a direct confirm_paid_join call for paid leagues —
+ * the Member PDA is the hard gate, not the tx signature format.
+ */
+export async function verifyPaidJoin(leagueId: string, txSignature: string): Promise<void> {
+  const client = requireClient()
+  const { data, error } = await client.functions.invoke('verify-paid-join', {
+    body: { league_id: leagueId, tx_signature: txSignature },
+  })
+  if (error || !data?.ok) throw new LeagueError('paid_join_failed')
+}
+
+/**
+ * Trigger an authority-only lifecycle action (lock/cancel). The edge function
+ * checks creator ownership, signs with the authority key and mirrors the DB.
+ */
+export async function leagueLifecycle(leagueId: string, action: 'lock' | 'cancel'): Promise<void> {
+  const client = requireClient()
+  const { data, error } = await client.functions.invoke('league-lifecycle', {
+    body: { league_id: leagueId, action },
+  })
+  if (error || !data?.ok) throw new LeagueError(action === 'lock' ? 'lock_failed' : 'cancel_failed')
+}
+
+/**
+ * Creator-triggered settlement (Devnet test tooling). The thin edge function
+ * verifies ownership and calls settle-league with the server-held SETTLE_SECRET;
+ * all money-guards live there. Returns the settle-league result payload.
+ */
+export async function requestSettle(leagueId: string): Promise<unknown> {
+  const client = requireClient()
+  const { data, error } = await client.functions.invoke('request-settle', {
+    body: { league_id: leagueId },
+  })
+  if (error || !data?.ok) throw new LeagueError('settle_failed')
+  return data.result
 }
 
 /** Invite link shown/copied in the share sheet and success screen. */

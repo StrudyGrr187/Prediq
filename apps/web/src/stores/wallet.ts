@@ -108,6 +108,20 @@ export const useWalletStore = defineStore('wallet', () => {
     return adapter.sendTransaction(transaction, connection)
   }
 
+  /**
+   * Sign a transaction WITHOUT sending — preserves any existing signatures (e.g.
+   * the settlement-authority's partial signature on a co-signed create tx). The
+   * caller broadcasts the fully signed tx itself via `sendRawTransaction`.
+   */
+  async function signTransaction(transaction: Transaction): Promise<Transaction> {
+    const adapter = active.value
+    if (!adapter || !publicKey.value) throw new Error('Keine Wallet verbunden')
+    if (!('signTransaction' in adapter) || typeof adapter.signTransaction !== 'function') {
+      throw new Error('Diese Wallet kann diese Transaktion nicht signieren')
+    }
+    return (adapter.signTransaction as (t: Transaction) => Promise<Transaction>)(transaction)
+  }
+
   return {
     wallets,
     publicKey,
@@ -118,5 +132,6 @@ export const useWalletStore = defineStore('wallet', () => {
     disconnect,
     signMessage,
     sendTransaction,
+    signTransaction,
   }
 })

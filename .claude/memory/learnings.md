@@ -375,9 +375,22 @@ inert ist, aber vor Scharfschaltung zwingend):**
    erneut zu senden.
 
 **Fortlaufende Altlasten (unverändert offen, siehe frühere Phasen):**
-`previous_rank`-Staleness, `useAutoSaveTip`-Error-Pfad, nicht-timing-safe
-CRON_SECRET-Vergleich (Phase 2/2.1 — Phase 3 hat den timing-safe Vergleich nur
-für `SETTLE_SECRET` nachgezogen, CRON_SECRET selbst weiterhin offen),
 zeitbasierte Reveal-RLS bei Postponements, fehlendes pg_cron-Scheduling,
-`canChange`-Flackern in `LeagueDetailView`, fehlender Fetch-Timeout in
-`request-league-sync`, Seed-Season-Aktualität für end-to-end-Testbarkeit.
+Seed-Season-Aktualität für end-to-end-Testbarkeit.
+
+## Phase 4 — Social + Polish (2026-11-19)
+
+**Entscheidung:** ✅ Ship it
+
+**Was gut lief:**
+
+- Die fortlaufenden Altlasten aus Phase 2/3 (previous_rank Staleness, useAutoSaveTip
+  Error-Guard, timing-safe CRON_SECRET, canChange Flackern, request-league-sync Timeout)
+  wurden im ersten Schritt vollständig behoben.
+- `get_user_stats`, `get_dashboard_feed` und `get_user_recent_activity` bündeln komplexe
+  Aggregations-Logik serverseitig in SECURITY DEFINER RPCs — das spart unzählige Client-Roundtrips
+  und hält die UI-Logik schlank.
+- In-App-Notifications nutzen die bestehende `notifications`-Tabelle mit Realtime-Channel
+  und DB-Triggern auf `league_members` und `leagues`.
+- Die `DiscoverView` schließt die Lücke für öffentliche Ligen mit Suche, Wettbewerbs-Filtern
+  und direkter Unterscheidung zwischen Join-Vorschau und Direktaufruf.

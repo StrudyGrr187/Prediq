@@ -76,6 +76,7 @@ Deno.serve(async (req) => {
         competition_id: league.competition_id,
         season: String(league.season),
       }),
+      signal: AbortSignal.timeout(15_000),
     })
     if (!res.ok) {
       console.error('sync-fixtures returned', res.status)
@@ -83,7 +84,8 @@ Deno.serve(async (req) => {
     }
     return json({ ok: true, result: await res.json().catch(() => null) })
   } catch (e) {
+    const isTimeout = e instanceof DOMException && e.name === 'TimeoutError'
     console.error('sync-fixtures call failed', e instanceof Error ? e.message : e)
-    return json({ error: 'sync_failed' }, 502)
+    return json({ error: isTimeout ? 'sync_timeout' : 'sync_failed' }, isTimeout ? 504 : 502)
   }
 })

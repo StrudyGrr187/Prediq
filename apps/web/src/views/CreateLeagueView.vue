@@ -50,9 +50,10 @@ function onCreated(payload: CreatedPayload) {
           :description="created.card.description"
           :sport="created.card.sport"
           :competition-name="created.card.competitionName"
-          :member-count="1"
+          :member-count="created.card.buyIn > 0 ? 0 : 1"
           :max-members="created.card.maxMembers"
           :scoring-ruleset="created.card.scoringRuleset"
+          :buy-in="created.card.buyIn"
           is-admin
         />
       </div>

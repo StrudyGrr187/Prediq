@@ -54,7 +54,7 @@ export function useAutoSaveTip(opts: Options) {
   watch(
     () => toValue(opts.initial),
     (next) => {
-      if (state.value === 'dirty' || state.value === 'saving') return
+      if (state.value === 'dirty' || state.value === 'saving' || state.value === 'error') return
       if (next) {
         home.value = next.home
         away.value = next.away

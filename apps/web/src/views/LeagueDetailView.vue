@@ -5,10 +5,17 @@ import { formatUsdc, presetLabelFor, type ClaimVariant, type LeagueStatus } from
 import { useAuthStore } from '@/stores/auth'
 import { useLeague, useLeagueBindingStatus, useRemoveMember } from '@/composables/useLeagues'
 import { useScores } from '@/composables/useMatchday'
-import { useClaim, useMemberClaim, usePoolInfo } from '@/composables/usePool'
-import type { LeagueMember } from '@/lib/leagues'
+import {
+  useClaim,
+  useLeagueLifecycle,
+  useMemberClaim,
+  usePoolInfo,
+  useReconcileLeague,
+} from '@/composables/usePool'
+import { requestSettle, type LeagueMember } from '@/lib/leagues'
 import GradientAvatar from '@/components/GradientAvatar.vue'
 import Btn from '@/components/Btn.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import MemberRow from '@/components/leagues/MemberRow.vue'
 import InviteShareSheet from '@/components/leagues/InviteShareSheet.vue'
 import CompetitionBadge from '@/components/leagues/CompetitionBadge.vue'
@@ -16,6 +23,8 @@ import CompetitionBindSheet from '@/components/leagues/CompetitionBindSheet.vue'
 import LeagueStatusBadge from '@/components/leagues/LeagueStatusBadge.vue'
 import PoolPanel from '@/components/leagues/PoolPanel.vue'
 import ClaimBanner from '@/components/leagues/ClaimBanner.vue'
+import ReconciliationBar from '@/components/leagues/ReconciliationBar.vue'
+import DevLifecyclePanel from '@/components/leagues/DevLifecyclePanel.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import MatchdayView from '@/views/MatchdayView.vue'
 import LeaderboardTable from '@/components/matchday/LeaderboardTable.vue'
@@ -29,13 +38,72 @@ const remove = useRemoveMember(id)
 const scores = useScores(id)
 const binding = useLeagueBindingStatus(id, { enabled: () => !!league.data.value })
 
+const isAdmin = computed(() => !!auth.user && league.data.value?.creator_id === auth.user.id)
+
 // -------- Phase 3: paid-league escrow (pool panel, status badge, claim) --------
 const isPaid = computed(() => (league.data.value?.buy_in_lamports ?? 0) > 0)
 const hasChain = computed(() => !!league.data.value?.on_chain_address)
-const poolEnabled = computed(() => isPaid.value && hasChain.value)
+const dbStatus = computed<LeagueStatus | null>(
+  () => (league.data.value?.status as LeagueStatus) ?? null,
+)
+const isDraftPaid = computed(() => isPaid.value && dbStatus.value === 'draft')
+// Read the on-chain pool whenever there's an escrow to read: linked leagues, and
+// the creator's own draft (so a PDA that exists but was never linked can be
+// reconciled). readPoolInfo derives the PDA from the league id, not the DB flag.
+const poolEnabled = computed(
+  () => isPaid.value && (hasChain.value || (isAdmin.value && isDraftPaid.value)),
+)
 const pool = usePoolInfo(id, { enabled: () => poolEnabled.value })
-const memberClaim = useMemberClaim(id, { enabled: () => poolEnabled.value })
+const memberClaim = useMemberClaim(id, { enabled: () => isPaid.value && hasChain.value })
 const claim = useClaim(id)
+
+// -------- Reconciliation: escrow exists on-chain but the DB never linked it -----
+const reconcile = useReconcileLeague(id)
+const needsReconcile = computed(() => isAdmin.value && isDraftPaid.value && !!pool.data.value)
+async function onReconcile() {
+  const address = pool.data.value?.onChainAddress
+  if (address) await reconcile.reconcile(address)
+}
+
+// -------- Admin lifecycle (paid leagues): start (lock) / cancel ----------------
+const lifecycle = useLeagueLifecycle(id)
+const startDialogOpen = ref(false)
+const cancelDialogOpen = ref(false)
+const canStart = computed(() => isAdmin.value && isPaid.value && dbStatus.value === 'open')
+const canCancel = computed(
+  () => isAdmin.value && isPaid.value && (dbStatus.value === 'open' || dbStatus.value === 'live'),
+)
+async function onStart() {
+  const ok = await lifecycle.run('lock')
+  if (ok) startDialogOpen.value = false
+}
+async function onCancel() {
+  const ok = await lifecycle.run('cancel')
+  if (ok) cancelDialogOpen.value = false
+}
+
+// -------- Dev lifecycle panel (env-gated, Devnet test tooling) ------------------
+const devPanelEnabled = import.meta.env.VITE_DEV_LIFECYCLE === 'true'
+const settlePending = ref(false)
+const devMessage = ref<string | null>(null)
+async function onDevSettle() {
+  settlePending.value = true
+  devMessage.value = 'Abrechnung wird angestoßen …'
+  try {
+    const result = await requestSettle(id.value)
+    devMessage.value = `settle: ${JSON.stringify(result)}`
+    void pool.refetch()
+  } catch (e) {
+    devMessage.value = e instanceof Error ? e.message : 'settle failed'
+  } finally {
+    settlePending.value = false
+  }
+}
+async function onDevLifecycle(action: 'lock' | 'cancel') {
+  const ok = await lifecycle.run(action)
+  devMessage.value = ok ? `${action}: ok` : (lifecycle.error.value ?? `${action}: failed`)
+  void pool.refetch()
+}
 
 const paidStatus = computed<LeagueStatus | null>(() =>
   isPaid.value ? ((league.data.value?.status as LeagueStatus) ?? null) : null,
@@ -85,8 +153,6 @@ const tabs: { key: Tab; label: string }[] = [
   { key: 'overview', label: 'Übersicht' },
 ]
 
-const isAdmin = computed(() => !!auth.user && league.data.value?.creator_id === auth.user.id)
-
 const currentUserId = computed(() => auth.user?.id ?? null)
 
 const myScore = computed(() => {
@@ -100,10 +166,15 @@ const competition = computed(() => league.data.value?.competition ?? null)
 const isBound = computed(() => competition.value !== null)
 const hasPredictions = computed(() => binding.data.value?.has_predictions ?? false)
 
-/** Admin may bind an unassigned league; may change only while no tips exist. */
+/** Admin may bind an unassigned league; may change only while no tips exist and binding status is settled. */
+const bindingPending = computed(() => isBound.value && binding.isPending.value)
 const canAssign = computed(() => isAdmin.value && !isBound.value)
-const canChange = computed(() => isAdmin.value && isBound.value && !hasPredictions.value)
-const changeLocked = computed(() => isAdmin.value && isBound.value && hasPredictions.value)
+const canChange = computed(
+  () => isAdmin.value && isBound.value && !bindingPending.value && !hasPredictions.value,
+)
+const changeLocked = computed(
+  () => isAdmin.value && isBound.value && !bindingPending.value && hasPredictions.value,
+)
 
 const meta = computed(() => {
   const l = league.data.value
@@ -179,6 +250,16 @@ async function onRemove(userId: string) {
     </EmptyState>
 
     <template v-else>
+      <!-- Reconciliation: escrow exists on-chain but the DB never linked it -->
+      <ReconciliationBar
+        v-if="needsReconcile"
+        :variant="reconcile.error.value ? 'retry' : 'link'"
+        :pending="reconcile.pending.value"
+        :error="reconcile.error.value"
+        class="mb-5"
+        @action="onReconcile"
+      />
+
       <!-- Claim banner (paid leagues): win / refund / already-claimed -->
       <ClaimBanner
         v-if="claimBanner"
@@ -324,7 +405,12 @@ async function onRemove(userId: string) {
             <div class="mt-3 border-b border-(--color-glass-border) pb-3">
               <div class="flex items-center justify-between gap-3">
                 <span class="text-sm text-(--color-ink-dim)">Wettbewerb</span>
-                <Btn v-if="canAssign" variant="ghost" size="sm" @click="bindSheetOpen = true">
+                <span
+                  v-if="bindingPending"
+                  class="h-6 w-12 animate-pulse rounded bg-white/5"
+                  aria-hidden="true"
+                />
+                <Btn v-else-if="canAssign" variant="ghost" size="sm" @click="bindSheetOpen = true">
                   Zuordnen
                 </Btn>
                 <Btn v-else-if="canChange" variant="ghost" size="sm" @click="bindSheetOpen = true">
@@ -376,9 +462,77 @@ async function onRemove(userId: string) {
                 </dd>
               </div>
             </dl>
+
+            <!-- Verwaltung (paid leagues, admin only) -->
+            <div
+              v-if="isAdmin && isPaid && (canStart || canCancel)"
+              class="mt-4 border-t border-(--color-glass-border) pt-4"
+            >
+              <h3 class="text-sm font-semibold text-(--color-ink-dim)">Verwaltung</h3>
+              <div class="mt-3 flex flex-col gap-3">
+                <div v-if="canStart">
+                  <Btn
+                    variant="secondary"
+                    size="sm"
+                    block
+                    :loading="lifecycle.pending.value === 'lock'"
+                    @click="startDialogOpen = true"
+                  >
+                    Liga starten
+                  </Btn>
+                  <p class="mt-1.5 text-xs text-(--color-ink-faint)">
+                    Sperrt den Beitritt und startet die Wertung.
+                  </p>
+                </div>
+                <Btn
+                  v-if="canCancel"
+                  variant="danger"
+                  size="sm"
+                  block
+                  :loading="lifecycle.pending.value === 'cancel'"
+                  @click="cancelDialogOpen = true"
+                >
+                  Liga absagen
+                </Btn>
+              </div>
+            </div>
           </div>
         </aside>
       </section>
+
+      <!-- Dev lifecycle panel (env-gated, Devnet test tooling) -->
+      <DevLifecyclePanel
+        v-if="devPanelEnabled && isAdmin && isPaid"
+        :chain-state="chainState"
+        :on-chain-address="league.data.value.on_chain_address"
+        :lifecycle-pending="lifecycle.pending.value"
+        :settle-pending="settlePending"
+        :message="devMessage"
+        @lock="onDevLifecycle('lock')"
+        @cancel="onDevLifecycle('cancel')"
+        @settle="onDevSettle"
+      />
+
+      <ConfirmDialog
+        :open="startDialogOpen"
+        title="Liga starten?"
+        body="Danach kann niemand mehr beitreten und die Wertung beginnt."
+        confirm-label="Liga starten"
+        :busy="lifecycle.pending.value === 'lock'"
+        @confirm="onStart"
+        @cancel="startDialogOpen = false"
+      />
+
+      <ConfirmDialog
+        :open="cancelDialogOpen"
+        title="Liga wirklich absagen?"
+        body="Alle Teilnehmer bekommen ihren Einsatz zurück. Das lässt sich nicht rückgängig machen."
+        confirm-label="Liga absagen"
+        destructive
+        :busy="lifecycle.pending.value === 'cancel'"
+        @confirm="onCancel"
+        @cancel="cancelDialogOpen = false"
+      />
 
       <InviteShareSheet
         :open="sheetOpen"

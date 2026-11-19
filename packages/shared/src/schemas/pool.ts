@@ -2,6 +2,34 @@ import { z } from 'zod'
 import { txSignatureSchema, walletAddressSchema } from './common'
 import { payoutSplitsSchema } from './league'
 
+// ------------------------------------------------------------ buy-in bounds
+/**
+ * Buy-in bounds, in USDC base units (6 decimals). A league is FREE at 0; a paid
+ * league's buy-in must sit in [0,50 USDC .. 1000 USDC]. These bounds are the
+ * single source for the wizard input, the Zod create schema and the co-sign
+ * verification — never hard-code the numbers elsewhere.
+ */
+export const MIN_BUY_IN_BASE_UNITS = 500_000 // 0,50 USDC
+export const MAX_BUY_IN_BASE_UNITS = 1_000_000_000 // 1000 USDC
+
+/** Fixed payout tiers for paid leagues (50 / 30 / 20). Not user-editable yet. */
+export const DEFAULT_PAYOUT_SPLITS = [5000, 3000, 2000] as const
+
+/** Paid leagues need at least one member slot per payout tier (on-chain guard). */
+export const MIN_PAID_MAX_MEMBERS = DEFAULT_PAYOUT_SPLITS.length
+
+/** Join window (seconds) a freshly created paid league stays open on-chain. */
+export const PAID_JOIN_WINDOW_SECONDS = 30 * 24 * 60 * 60 // 30 days
+
+/** True when the amount is a valid paid buy-in (0 means "free", handled apart). */
+export function isValidPaidBuyIn(baseUnits: number): boolean {
+  return (
+    Number.isInteger(baseUnits) &&
+    baseUnits >= MIN_BUY_IN_BASE_UNITS &&
+    baseUnits <= MAX_BUY_IN_BASE_UNITS
+  )
+}
+
 /**
  * On-chain league state machine, mirrored from the Anchor program's
  * `LeagueState` enum. This is the CHAIN state (four values); the DB `status`
@@ -82,3 +110,54 @@ export const settlementRankingSchema = z.object({
   winners: z.array(walletAddressSchema).min(1).max(10),
 })
 export type SettlementRanking = z.infer<typeof settlementRankingSchema>
+
+// ---------------------------------------------- create-league co-sign flow
+/**
+ * Client → `cosign-create-league`: an unsigned (fee-payer = creator) serialized
+ * `create_league` transaction. The edge function VERIFIES the instruction byte
+ * for byte against the DB draft league, then adds the settlement-authority's
+ * partial signature. `tx` is base64 of the serialized transaction.
+ */
+export const cosignCreateRequestSchema = z.object({
+  league_id: z.uuid(),
+  tx: z.string().min(1).max(4000),
+})
+export type CosignCreateRequest = z.infer<typeof cosignCreateRequestSchema>
+
+/** `cosign-create-league` → client: the partially signed transaction (base64). */
+export const cosignCreateResponseSchema = z.object({ tx: z.string().min(1) })
+export type CosignCreateResponse = z.infer<typeof cosignCreateResponseSchema>
+
+/**
+ * Payload for `confirm_league_created` RPC: flips a paid league draft→open and
+ * records its escrow address AFTER the on-chain create tx is confirmed. The
+ * League PDA is deterministic from the league id, so the address is verifiable.
+ */
+export const confirmLeagueCreatedInputSchema = z.object({
+  league_id: z.uuid(),
+  on_chain_address: walletAddressSchema,
+  tx_signature: txSignatureSchema,
+})
+export type ConfirmLeagueCreatedInput = z.infer<typeof confirmLeagueCreatedInputSchema>
+
+/**
+ * Client → `verify-paid-join`: after the buy-in tx confirms, the function reads
+ * the on-chain Member PDA (existence + amount + owner) and only then records the
+ * DB membership. Member-PDA existence is the hard gate, not tx parsing.
+ */
+export const verifyPaidJoinRequestSchema = z.object({
+  league_id: z.uuid(),
+  tx_signature: txSignatureSchema,
+})
+export type VerifyPaidJoinRequest = z.infer<typeof verifyPaidJoinRequestSchema>
+
+/** Authority-only lifecycle actions the creator triggers via `league-lifecycle`. */
+export const lifecycleActionSchema = z.enum(['lock', 'cancel'])
+export type LifecycleAction = z.infer<typeof lifecycleActionSchema>
+
+/** Client → `league-lifecycle`: lock (open→live) or cancel (open|live→cancelled). */
+export const leagueLifecycleRequestSchema = z.object({
+  league_id: z.uuid(),
+  action: lifecycleActionSchema,
+})
+export type LeagueLifecycleRequest = z.infer<typeof leagueLifecycleRequestSchema>

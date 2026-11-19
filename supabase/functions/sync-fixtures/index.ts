@@ -14,6 +14,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { z } from 'npm:zod@4'
 import { corsHeaders, json } from '../_shared/cors.ts'
+import { secretMatches } from '../_shared/secret.ts'
 import { mapApiFixture, type RawApiFixture } from '../_shared/api-football.ts'
 
 const requestSchema = z.object({
@@ -159,7 +160,7 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
 
   const secret = Deno.env.get('CRON_SECRET')
-  if (!secret || req.headers.get('x-cron-secret') !== secret) {
+  if (!(await secretMatches(req.headers.get('x-cron-secret'), secret))) {
     return json({ error: 'unauthorized' }, 401)
   }
 

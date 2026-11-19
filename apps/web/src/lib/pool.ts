@@ -15,6 +15,7 @@ import {
   Transaction,
   TransactionInstruction,
   SystemProgram,
+  SYSVAR_RENT_PUBKEY,
   type TransactionSignature,
 } from '@solana/web3.js'
 import {
@@ -28,11 +29,13 @@ import {
   chainLeagueStateSchema,
   memberClaimSchema,
   poolInfoSchema,
+  PAID_JOIN_WINDOW_SECONDS,
   type ChainLeagueState,
   type MemberClaim,
   type PoolInfo,
 } from '@prediq/shared'
 import { useWalletStore } from '@/stores/wallet'
+import { cosignCreateLeague } from './leagues'
 
 // ------------------------------------------------------------------ config
 
@@ -45,6 +48,16 @@ export const POOL_PROGRAM_ID = new PublicKey(
 )
 export const USDC_MINT = new PublicKey(import.meta.env.VITE_USDC_MINT ?? DEFAULT_USDC_MINT)
 
+/**
+ * The settlement-authority PUBLIC key (never the secret — that lives only in the
+ * edge function). The client needs it as the co-signer account on the create tx.
+ * Absent config makes paid-league creation unavailable rather than silently broken.
+ */
+const AUTHORITY_ADDRESS = import.meta.env.VITE_SETTLEMENT_AUTHORITY as string | undefined
+export const SETTLEMENT_AUTHORITY: PublicKey | null = AUTHORITY_ADDRESS
+  ? new PublicKey(AUTHORITY_ADDRESS)
+  : null
+
 export const connection = new Connection(
   import.meta.env.VITE_SOLANA_RPC_URL ?? DEFAULT_RPC,
   'confirmed',
@@ -55,6 +68,7 @@ export const USDC_FAUCET_URL = 'https://faucet.circle.com/'
 
 // Anchor global instruction discriminators = sha256("global:<name>")[..8].
 const DISC = {
+  createLeague: Uint8Array.from([129, 229, 70, 201, 64, 57, 180, 164]),
   joinLeague: Uint8Array.from([32, 4, 179, 25, 65, 34, 15, 127]),
   claimWinnings: Uint8Array.from([161, 215, 24, 59, 14, 236, 242, 221]),
   claimRefund: Uint8Array.from([15, 16, 30, 161, 255, 228, 97, 60]),
@@ -112,6 +126,65 @@ function joinLeagueIx(league: PublicKey, user: PublicKey): TransactionInstructio
   })
 }
 
+/** Borsh-encode `create_league(CreateLeagueArgs)`: disc + args (see lib.rs). */
+function encodeCreateArgs(
+  leagueIdBytes: Uint8Array,
+  buyIn: number,
+  payoutSplits: number[],
+  joinDeadlineUnix: number,
+  maxMembers: number,
+): Uint8Array {
+  const size = 8 + 16 + 8 + (4 + payoutSplits.length * 2) + 8 + 4
+  const buf = new Uint8Array(size)
+  const view = new DataView(buf.buffer)
+  buf.set(DISC.createLeague, 0)
+  let o = 8
+  buf.set(leagueIdBytes, o)
+  o += 16
+  view.setBigUint64(o, BigInt(buyIn), true)
+  o += 8
+  view.setUint32(o, payoutSplits.length, true)
+  o += 4
+  for (const bps of payoutSplits) {
+    view.setUint16(o, bps, true)
+    o += 2
+  }
+  view.setBigInt64(o, BigInt(joinDeadlineUnix), true)
+  o += 8
+  view.setUint32(o, maxMembers, true)
+  return buf
+}
+
+/** Build the unsigned `create_league` instruction (creator pays rent). */
+function createLeagueIx(
+  leagueIdBytes: Uint8Array,
+  creator: PublicKey,
+  authority: PublicKey,
+  buyIn: number,
+  payoutSplits: number[],
+  joinDeadlineUnix: number,
+  maxMembers: number,
+): TransactionInstruction {
+  const league = leaguePda(leagueIdBytes)
+  const vault = vaultPda(league)
+  return new TransactionInstruction({
+    programId: POOL_PROGRAM_ID,
+    keys: [
+      { pubkey: league, isSigner: false, isWritable: true },
+      { pubkey: vault, isSigner: false, isWritable: true },
+      { pubkey: USDC_MINT, isSigner: false, isWritable: false },
+      { pubkey: creator, isSigner: true, isWritable: true },
+      { pubkey: authority, isSigner: true, isWritable: false },
+      { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      { pubkey: SYSVAR_RENT_PUBKEY, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from(
+      encodeCreateArgs(leagueIdBytes, buyIn, payoutSplits, joinDeadlineUnix, maxMembers),
+    ),
+  })
+}
+
 function claimIx(
   league: PublicKey,
   owner: PublicKey,
@@ -160,6 +233,83 @@ async function sendAndConfirm(
   )
   if (result.value.err) throw new PoolTxError('confirm_failed')
   return signature
+}
+
+/** The join-window deadline (unix seconds) a new paid league is created with.
+ * The wizard stores this exact value on the DB row so the co-sign verification
+ * can match it byte for byte. */
+export function computeJoinDeadlineUnix(): number {
+  return Math.floor(Date.now() / 1000) + PAID_JOIN_WINDOW_SECONDS
+}
+
+/** Phases the create flow drives the wallet-confirmation sheet through. */
+export type CreatePhase = 'awaiting_wallet' | 'confirming'
+
+export interface CreatePaidLeagueParams {
+  leagueId: string
+  buyIn: number
+  payoutSplits: number[]
+  joinDeadlineUnix: number
+  maxMembers: number
+}
+
+export interface CreatedOnChain {
+  signature: TransactionSignature
+  onChainAddress: string
+}
+
+/**
+ * Create a paid league's escrow on-chain with the authority's double signature.
+ * Flow: build the unsigned create tx (fee-payer = creator, fresh blockhash) →
+ * the edge function VERIFIES + adds the authority's partial signature → the
+ * wallet signs → broadcast + confirm. The authority key never touches the client.
+ */
+export async function createPaidLeagueOnChain(
+  params: CreatePaidLeagueParams,
+  onPhase?: (phase: CreatePhase) => void,
+): Promise<CreatedOnChain> {
+  const wallet = useWalletStore()
+  if (!wallet.publicKey) throw new PoolTxError('no_wallet')
+  if (!SETTLEMENT_AUTHORITY) {
+    throw new PoolTxError('unknown', 'VITE_SETTLEMENT_AUTHORITY not configured')
+  }
+  const creator = new PublicKey(wallet.publicKey)
+  const leagueIdBytes = leagueIdToSeed(params.leagueId)
+  const league = leaguePda(leagueIdBytes)
+
+  const ix = createLeagueIx(
+    leagueIdBytes,
+    creator,
+    SETTLEMENT_AUTHORITY,
+    params.buyIn,
+    params.payoutSplits,
+    params.joinDeadlineUnix,
+    params.maxMembers,
+  )
+
+  // Fresh blockhash IMMEDIATELY before co-sign (~60-90s expiry window).
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash()
+  const tx = new Transaction({ feePayer: creator, blockhash, lastValidBlockHeight }).add(ix)
+  const unsigned = tx
+    .serialize({ requireAllSignatures: false, verifySignatures: false })
+    .toString('base64')
+
+  // Authority co-signs server-side (verifies the ix byte for byte before signing).
+  const cosignedB64 = await cosignCreateLeague(params.leagueId, unsigned)
+  const cosigned = Transaction.from(Buffer.from(cosignedB64, 'base64'))
+
+  onPhase?.('awaiting_wallet')
+  const signed = await wallet.signTransaction(cosigned)
+
+  onPhase?.('confirming')
+  const signature = await connection.sendRawTransaction(signed.serialize())
+  const result = await connection.confirmTransaction(
+    { signature, blockhash, lastValidBlockHeight },
+    'confirmed',
+  )
+  if (result.value.err) throw new PoolTxError('confirm_failed')
+
+  return { signature, onChainAddress: league.toBase58() }
 }
 
 /** Pay the buy-in into the vault + create the Member PDA. Returns the tx sig. */

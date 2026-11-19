@@ -4,6 +4,7 @@ import type { CreateLeagueInput } from '@prediq/shared'
 import {
   createLeague,
   fetchCompetitions,
+  fetchDiscoverLeagues,
   fetchLeague,
   fetchLeagueBindingStatus,
   fetchLeaguePreview,
@@ -13,12 +14,14 @@ import {
   requestLeagueSync,
   rotateInviteCode,
   setLeagueCompetition,
+  type DiscoverFilters,
 } from '@/lib/leagues'
 import { useAuthStore } from '@/stores/auth'
 
 export const leagueKeys = {
   all: ['leagues'] as const,
   mine: () => [...leagueKeys.all, 'mine'] as const,
+  discover: (filters?: DiscoverFilters) => [...leagueKeys.all, 'discover', filters ?? {}] as const,
   detail: (id: string) => [...leagueKeys.all, 'detail', id] as const,
   preview: (code: string) => ['league-preview', code] as const,
   binding: (id: string) => [...leagueKeys.all, 'binding', id] as const,
@@ -32,6 +35,15 @@ export function useMyLeagues() {
     queryKey: leagueKeys.mine(),
     queryFn: fetchMyLeagues,
     enabled: computed(() => auth.isAuthenticated),
+  })
+}
+
+/** Public leagues for discovery / explore. */
+export function useDiscoverLeagues(filters?: MaybeRefOrGetter<DiscoverFilters | undefined>) {
+  return useQuery({
+    queryKey: computed(() => leagueKeys.discover(toValue(filters))),
+    queryFn: () => fetchDiscoverLeagues(toValue(filters)),
+    staleTime: 30_000,
   })
 }
 
@@ -57,9 +69,11 @@ export function useCreateLeague() {
   const auth = useAuthStore()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (input: CreateLeagueInput) => {
+    // For paid leagues `joinDeadlineUnix` is stored on the draft so the co-sign
+    // verification can match the on-chain join deadline byte for byte.
+    mutationFn: (vars: { input: CreateLeagueInput; joinDeadlineUnix?: number }) => {
       if (!auth.user) throw new Error('not_authenticated')
-      return createLeague(input, auth.user.id)
+      return createLeague(vars.input, auth.user.id, vars.joinDeadlineUnix)
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: leagueKeys.mine() })

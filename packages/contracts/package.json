@@ -7,7 +7,8 @@
     "build": "echo 'contracts: run `anchor build` (needs the Anchor/Solana toolchain) — see README.md' && exit 0",
     "test": "echo 'contracts: run `anchor test` (needs the Anchor/Solana toolchain) — see README.md' && exit 0",
     "anchor:build": "anchor build",
-    "anchor:test": "anchor test"
+    "anchor:test": "anchor test",
+    "devnet:setup": "node scripts/devnet-setup.mjs"
   },
   "devDependencies": {
     "@coral-xyz/anchor": "^0.30.1",

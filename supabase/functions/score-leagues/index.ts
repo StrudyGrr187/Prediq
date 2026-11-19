@@ -8,6 +8,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { z } from 'npm:zod@4'
 import { corsHeaders, json } from '../_shared/cors.ts'
+import { secretMatches } from '../_shared/secret.ts'
 import {
   aggregateUserScore,
   assignRanks,
@@ -124,23 +125,27 @@ async function scoreLeague(db: Db, league: LeagueRow): Promise<{ changed: number
   })
   const ranked = assignRanks(computed)
 
-  // 5. Diff against current rows; batch-write only what changed.
+  // 5. Detect whether anything changed, then write ALL rows if so.
+  // Writing every row (not just the diff) ensures `previous_rank` is always
+  // fresh — otherwise stable positions keep a stale delta forever.
   const existing = new Map(scoresRes.data?.map((s) => [s.user_id, s]) ?? [])
   const now = new Date().toISOString()
-  const changedRows = ranked
-    .filter((e) => {
-      const prev = existing.get(e.userId)
-      return (
-        !prev ||
-        prev.points !== e.points ||
-        prev.exact_hits !== e.exactHits ||
-        prev.goal_diff_hits !== e.goalDiffHits ||
-        prev.tendency_hits !== e.tendencyHits ||
-        prev.predicted_count !== e.predictedCount ||
-        prev.rank !== e.rank
-      )
-    })
-    .map((e) => ({
+
+  const hasChanges = ranked.some((e) => {
+    const prev = existing.get(e.userId)
+    return (
+      !prev ||
+      prev.points !== e.points ||
+      prev.exact_hits !== e.exactHits ||
+      prev.goal_diff_hits !== e.goalDiffHits ||
+      prev.tendency_hits !== e.tendencyHits ||
+      prev.predicted_count !== e.predictedCount ||
+      prev.rank !== e.rank
+    )
+  })
+
+  if (hasChanges) {
+    const rows = ranked.map((e) => ({
       league_id: league.id,
       user_id: e.userId,
       points: e.points,
@@ -153,14 +158,12 @@ async function scoreLeague(db: Db, league: LeagueRow): Promise<{ changed: number
       updated_at: now,
     }))
 
-  if (changedRows.length > 0) {
-    const { error } = await db
-      .from('scores')
-      .upsert(changedRows, { onConflict: 'league_id,user_id' })
+    const { error } = await db.from('scores').upsert(rows, { onConflict: 'league_id,user_id' })
     if (error) throw error
+    return { changed: rows.length }
   }
 
-  return { changed: changedRows.length }
+  return { changed: 0 }
 }
 
 Deno.serve(async (req) => {
@@ -168,7 +171,7 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
 
   const secret = Deno.env.get('CRON_SECRET')
-  if (!secret || req.headers.get('x-cron-secret') !== secret) {
+  if (!(await secretMatches(req.headers.get('x-cron-secret'), secret))) {
     return json({ error: 'unauthorized' }, 401)
   }
 

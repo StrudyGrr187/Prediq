@@ -30,7 +30,12 @@ API-Football · Cloudflare Pages · pnpm workspaces.
   Competition, Tipp-UI (Matchday-View + Auto-Save), deterministische
   Scoring-Kaskade (100 % getestet), Signature-Leaderboard mit Realtime + FLIP.
   Prediction-Writes NUR via `upsert_prediction` (SECURITY DEFINER).
-- Als Nächstes: Phase 3 — On-Chain-Escrow (Anchor/Devnet)
+- Phase 3 (On-Chain-Escrow) abgeschlossen: Anchor-Programm league_pool,
+  Co-Sign-Erstellung, On-Chain-Join-Verifikation, Claim-Muster, Settlement & Refund.
+- Phase 4 (Social + Polish) abgeschlossen: Hardening (previous_rank Staleness,
+  timing-safe Secrets, Auto-Save-Guard, Timeout), User-Stats & Dashboard-Feed RPCs,
+  Profil v2 mit Username-Editor & Historie, In-App-Notifications (Realtime),
+  DiscoverView für öffentliche Ligen mit Suche & Filter.
 
 ## Wichtige Pfade
 

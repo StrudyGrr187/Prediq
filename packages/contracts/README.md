@@ -142,3 +142,53 @@ All money-critical cases are covered:
 
 No rake/fee, no multi-token pools, no leave-with-refund while Open, no on-chain
 dispute mechanism, no vault-close/rent-reclaim.
+
+## So testest du den bezahlten Flow auf Devnet (Phase 3.1)
+
+DEVNET ONLY, echtes Geld ist nie im Spiel. Voraussetzung: Solana-CLI mit einem
+lokalen Keypair (`~/.config/solana/id.json`), auf Devnet konfiguriert
+(`solana config set --url devnet`) und mit etwas SOL (`solana airdrop 2`).
+
+**1. Test-USDC-Mint anlegen** (dein lokales Keypair wird Mint-Authority):
+
+```
+cd packages/contracts
+node scripts/devnet-setup.mjs create-mint
+```
+
+Kopiere die ausgegebene Adresse nach `VITE_USDC_MINT` (apps/web/.env).
+
+**2. Settlement-Authority erzeugen** (Co-Signer beim Erstellen + Signer beim
+Settle/Lock/Cancel):
+
+```
+node scripts/devnet-setup.mjs gen-authority
+```
+
+- `VITE_SETTLEMENT_AUTHORITY` (Pubkey) → apps/web/.env
+- `SETTLEMENT_AUTHORITY_SECRET` (JSON-Array oder base58) → supabase/functions/.env
+  (NIEMALS in die Web-.env!). `SETTLE_SECRET` dort ebenfalls setzen (langer
+  Zufallswert). Optional `VITE_DEV_LIFECYCLE=true` in apps/web/.env, um das
+  Dev-Lifecycle-Panel (Lock/Settle/Cancel) auf bezahlten Ligen einzublenden.
+
+**3. Wallets funden** — deine Phantom-Test-Wallets (Ersteller + Beitretende) mit
+SOL (Gebühren) und je 100 Test-USDC:
+
+```
+node scripts/devnet-setup.mjs fund <MINT> <WALLET1,WALLET2,WALLET3>
+```
+
+**4. Durchklicken** (Web-App, Devnet-Cluster):
+
+1. Ersteller: Liga-Wizard → Step 4 „Mit Einsatz" → Betrag setzen → „Liga
+   erstellen". Das Wallet fragt EINE Bestätigung (Preistopf anlegen). Danach
+   erscheint der Einladungs-Screen; die Liga ist `open`.
+2. Ersteller + ≥3 Wallets (so viele wie Auszahlungsränge) treten über den
+   Invite-Link bei und zahlen den Einsatz (BuyInSheet). Der Preistopf wächst live.
+3. Ersteller: Liga-Detail → Verwaltung → „Liga starten" (sperrt den Beitritt,
+   on-chain Lock).
+4. Sobald alle Fixtures final sind: „Settle (dev)" im Dev-Panel (oder der
+   settle-league-Cron). Gewinner sehen das Claim-Banner und holen ihren Gewinn.
+5. Gegentest: Neue Liga mit weniger Beitretenden als Auszahlungsrängen anlegen,
+   starten, „Settle (dev)" → Auto-Cancel; alle holen ihren Einsatz zurück
+   (Refund-Banner).

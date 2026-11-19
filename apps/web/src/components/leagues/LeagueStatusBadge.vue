@@ -17,6 +17,12 @@ interface Chip {
 }
 
 const CHIPS: Partial<Record<LeagueStatus, Chip>> = {
+  // Paid league whose escrow isn't created yet — neutral grey, never accent/win/loss.
+  draft: {
+    label: 'Wird eingerichtet',
+    classes: 'glass text-(--color-ink-dim)',
+    pulse: true,
+  },
   open: {
     label: 'Beitritt offen',
     classes: 'glass !bg-(--color-accent-soft) !border-(--color-accent)/30 text-(--color-accent)',

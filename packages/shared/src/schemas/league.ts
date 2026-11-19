@@ -93,30 +93,48 @@ export function presetLabelFor(ruleset: ScoringRuleset): string {
   return SCORING_PRESET_LABELS[presetKeyFor(ruleset)]
 }
 
-/** Wizard input for creating a league (buy-in is fixed to 0 in Phase 1). */
-export const createLeagueInputSchema = z.object({
-  name: z.string().trim().min(3).max(64),
-  description: z
-    .string()
-    .trim()
-    .max(500)
-    .transform((v) => (v.length === 0 ? null : v))
-    .nullable()
-    .default(null),
-  sport: z.string().default('football'),
-  // Competition + season are set together from the catalog (never free text):
-  // the wizard's picker fills both, or leaves both null ("assign later").
-  competition_id: z.number().int().nullable().default(null),
-  season: z
-    .string()
-    .trim()
-    .max(16)
-    .transform((v) => (v.length === 0 ? null : v))
-    .nullable()
-    .default(null),
-  max_members: z.number().int().min(2).max(500).default(50),
-  scoring_ruleset: scoringRulesetSchema,
-})
+/**
+ * Wizard input for creating a league. `buy_in_lamports` is 0 for a free league
+ * (Phase 1 default) or a paid buy-in in USDC base units (Phase 3.1). Bounds +
+ * the paid member-slot floor are enforced in @prediq/shared/schemas/pool and
+ * re-checked at the co-sign boundary; the refinements here keep the wizard honest.
+ */
+export const createLeagueInputSchema = z
+  .object({
+    name: z.string().trim().min(3).max(64),
+    description: z
+      .string()
+      .trim()
+      .max(500)
+      .transform((v) => (v.length === 0 ? null : v))
+      .nullable()
+      .default(null),
+    sport: z.string().default('football'),
+    // Competition + season are set together from the catalog (never free text):
+    // the wizard's picker fills both, or leaves both null ("assign later").
+    competition_id: z.number().int().nullable().default(null),
+    season: z
+      .string()
+      .trim()
+      .max(16)
+      .transform((v) => (v.length === 0 ? null : v))
+      .nullable()
+      .default(null),
+    max_members: z.number().int().min(2).max(500).default(50),
+    scoring_ruleset: scoringRulesetSchema,
+    // 0 = free. Paid must sit within the USDC bounds (checked below).
+    buy_in_lamports: z.number().int().min(0).default(0),
+  })
+  .refine(
+    (v) =>
+      v.buy_in_lamports === 0 ||
+      (v.buy_in_lamports >= 500_000 && v.buy_in_lamports <= 1_000_000_000),
+    { path: ['buy_in_lamports'], message: 'Einsatz muss zwischen 0,50 und 1000 USDC liegen.' },
+  )
+  .refine((v) => v.buy_in_lamports === 0 || v.max_members >= 3, {
+    path: ['max_members'],
+    message: 'Bezahlte Ligen brauchen mindestens 3 Plätze.',
+  })
 
 export type CreateLeagueInput = z.infer<typeof createLeagueInputSchema>
 
