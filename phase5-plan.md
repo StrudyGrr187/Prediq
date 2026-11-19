@@ -28,6 +28,8 @@ dem erfolgreichen On-Chain-Smoke-Test; UI-Polish ist danach der letzte Schritt.
       Wiederholungen zeitweise mit `429` rate-limiten.
 - [x] Anchor-Security-Suite lokal grün: 20 Tests, inklusive der 12
       festgelegten Angriffsfälle.
+- [x] Supabase lokal reproduzierbar: alle Migrationen resetten sauber,
+      Competitions-REST und `siws-nonce` antworten erfolgreich.
 - [ ] Browser-E2E mit echter Wallet-Signatur.
 - [x] Release-Checkliste als `pnpm release:check` und CI-Gate dokumentiert.
 
