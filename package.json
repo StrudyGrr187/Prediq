@@ -19,7 +19,7 @@
     "db:start": "supabase start",
     "db:stop": "supabase stop",
     "db:reset": "supabase db reset",
-    "functions:serve": "supabase functions serve --env-file supabase/functions/.env",
+    "functions:serve": "supabase functions serve --no-verify-jwt --env-file supabase/functions/.env",
     "prepare": "husky"
   },
   "devDependencies": {
