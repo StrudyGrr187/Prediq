@@ -54,7 +54,7 @@ function leaguePda(program, leagueId) {
   return PublicKey.findProgramAddressSync([Buffer.from('league'), leagueId], program.programId)[0]
 }
 
-async function transferSol(connection, payer, recipient, lamports = 8_000_000) {
+async function transferSol(connection, payer, recipient, lamports = 50_000_000) {
   const tx = new Transaction().add(
     SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey: recipient, lamports }),
   )
@@ -212,7 +212,14 @@ async function main() {
   console.log('create → join → cancel → refund: PASS')
 }
 
-main().catch((error) => {
-  console.error(error)
-  process.exit(1)
-})
+main()
+  .then(() => {
+    // Anchor may leave a websocket/RPC retry handle alive after the final RPC.
+    // Exit explicitly so a completed smoke test cannot be flipped to failure by
+    // a late public-devnet 429.
+    process.exit(0)
+  })
+  .catch((error) => {
+    console.error(error)
+    process.exit(1)
+  })
