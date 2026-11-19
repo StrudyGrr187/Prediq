@@ -40,3 +40,4 @@ Supabase-Session. Kein Passwort, keine E-Mail.
 - Phase 1 ✅ Ligen ohne Chain: Wizard, Invite-Links/-Codes, Join-Preview, Detailseite
 - Phase 2 Predictions + Scoring + Live-Leaderboard
 - Phase 3 On-Chain-Preispool (Devnet) · Phase 4 Social + Polish
+- Phase 5 Devnet-E2E + Release-Härtung — siehe [`phase5-plan.md`](phase5-plan.md)

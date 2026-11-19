@@ -15,13 +15,7 @@ import {
   mintTo,
   TOKEN_PROGRAM_ID,
 } from '@solana/spl-token'
-import {
-  Keypair,
-  PublicKey,
-  SystemProgram,
-  SYSVAR_RENT_PUBKEY,
-  Transaction,
-} from '@solana/web3.js'
+import { Keypair, PublicKey, SystemProgram, SYSVAR_RENT_PUBKEY, Transaction } from '@solana/web3.js'
 
 const require = createRequire(import.meta.url)
 const idl = require('../target/idl/league_pool.json')
@@ -75,6 +69,20 @@ async function main() {
   if (!mintRaw) throw new Error('VITE_USDC_MINT missing in apps/web/.env')
   const mint = new PublicKey(mintRaw)
   const connection = new anchor.web3.Connection(RPC, 'confirmed')
+  const [programAccount, payerLamports] = await Promise.all([
+    connection.getAccountInfo(PROGRAM_ID),
+    connection.getBalance(payer.publicKey, 'confirmed'),
+  ])
+  if (!programAccount?.executable) {
+    throw new Error(`Program ${PROGRAM_ID.toBase58()} is not executable on ${RPC}`)
+  }
+  const minimumLamports = 45_000_000
+  if (payerLamports < minimumLamports) {
+    throw new Error(
+      `Devnet smoke needs at least ${minimumLamports / 1e9} SOL on ${payer.publicKey.toBase58()} ` +
+        `(current: ${payerLamports / 1e9} SOL). Fund this payer and retry.`,
+    )
+  }
   const provider = new anchor.AnchorProvider(connection, new anchor.Wallet(payer), {
     commitment: 'confirmed',
   })
@@ -86,12 +94,7 @@ async function main() {
   const tokenAccounts = []
   for (const user of users) {
     await transferSol(connection, payer, user.publicKey)
-    const token = await getOrCreateAssociatedTokenAccount(
-      connection,
-      payer,
-      mint,
-      user.publicKey,
-    )
+    const token = await getOrCreateAssociatedTokenAccount(connection, payer, mint, user.publicKey)
     await mintTo(connection, payer, mint, token.address, payer, 100 * ONE_USDC)
     tokenAccounts.push(token.address)
   }
@@ -144,7 +147,8 @@ async function main() {
 
   const happy = await createLeague()
   const members = []
-  for (let i = 0; i < users.length; i++) members.push(await join(happy.league, users[i], tokenAccounts[i]))
+  for (let i = 0; i < users.length; i++)
+    members.push(await join(happy.league, users[i], tokenAccounts[i]))
   await program.methods
     .lockLeague()
     .accounts({ league: happy.league, authority: authority.publicKey })
@@ -153,7 +157,9 @@ async function main() {
   await program.methods
     .settleLeague(users.map((user) => user.publicKey))
     .accounts({ league: happy.league, authority: authority.publicKey })
-    .remainingAccounts(members.map((member) => ({ pubkey: member, isWritable: true, isSigner: false })))
+    .remainingAccounts(
+      members.map((member) => ({ pubkey: member, isWritable: true, isSigner: false })),
+    )
     .signers([authority])
     .rpc()
   for (let i = 0; i < users.length; i++) {
