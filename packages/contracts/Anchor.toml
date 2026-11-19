@@ -6,7 +6,7 @@ resolution = true
 skip-lint = false
 
 [programs.devnet]
-league_pool = "B7HVwixWVUSfNvffJrJ7y941AGnZuQPztQYfPj87C9Z"
+league_pool = "GTiYr57XKqZaptN4m67CnSq2FGuLHhJVdGTDhcwvW5Nq"
 
 [programs.localnet]
 league_pool = "B7HVwixWVUSfNvffJrJ7y941AGnZuQPztQYfPj87C9Z"

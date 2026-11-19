@@ -4,7 +4,7 @@ On-chain USDC prize-pool escrow for Prediq prediction leagues. **Devnet only,
 unaudited.** This program custodies user funds — no mainnet deploy without an
 external security audit AND a legal/regulatory review (gambling law, AT/EU).
 
-- Program id: `B7HVwixWVUSfNvffJrJ7y941AGnZuQPztQYfPj87C9Z` — deployed to Devnet and
+- Program id: `GTiYr57XKqZaptN4m67CnSq2FGuLHhJVdGTDhcwvW5Nq` — deployed to Devnet and
   kept in sync across the committed
   `target/deploy/league_pool-keypair.json` (kept in sync across `declare_id!`,
   `Anchor.toml` and `.env.example` via `anchor keys sync`). The REAL devnet
@@ -84,7 +84,7 @@ Then, from `packages/contracts/`:
 ```bash
 pnpm install            # installs ts-mocha / chai / @coral-xyz/anchor for tests
 anchor keys sync        # align declare_id! + Anchor.toml with your local keypair
-anchor build            # compiles the program + generates target/{idl,types}/league_pool
+anchor build --no-idl  # compiles the program for deploys; checked-in IDL stays intact
 COPYFILE_DISABLE=1 anchor test   # local validator + tests/league_pool.ts
 ```
 
@@ -94,19 +94,16 @@ COPYFILE_DISABLE=1 anchor test   # local validator + tests/league_pool.ts
 
 ### Toolchain notes (reproducibility)
 
-- **`Cargo.lock` pins `proc-macro2 = 1.0.94` and `rayon = 1.10`** on purpose.
-  proc-macro2 ≥ 1.0.95 REMOVED `Span::source_file`, which anchor-syn 0.30.1's IDL
-  build calls — leaving it unpinned breaks `anchor build` on every toolchain.
-  rayon ≥ 1.11 requires rustc ≥ 1.80. These pins keep the IDL build working; the
+- **`Cargo.lock` pins `proc-macro2 = 1.0.95` and `rayon = 1.10`** on purpose.
+  proc-macro2 ≥ 1.0.95 removes `Span::source_file`, which anchor-syn 0.30.1's
+  IDL build calls. The deploy path therefore uses `anchor build --no-idl`; the
+  checked-in IDL remains the client/test contract. rayon ≥ 1.11 requires rustc
+  ≥ 1.80. The
   lock is committed (v3 format for the Solana 1.18 platform-tools cargo).
 - **Host rustc for the IDL step:** anchor 0.30.1's IDL generation relies on
-  `proc_macro::Span::source_file`, which newer rustc (≳ 1.80) REMOVED from the
-  compiler. On a host toolchain that still has it (rustc ~1.75–1.79, the era of
-  Anchor 0.30.1) `anchor build` generates `target/idl/league_pool.json` +
-  `target/types/league_pool.ts` normally. On a newer host, generate the IDL on a
-  compatible toolchain (or from the checked program) and run
-  `anchor idl type target/idl/league_pool.json -o target/types/league_pool.ts`,
-  then `COPYFILE_DISABLE=1 anchor test --skip-build`.
+  `proc_macro::Span::source_file`, which newer rustc (≳ 1.80) removed from the
+  compiler. Keep the checked-in IDL when building with `--no-idl`; run
+  `COPYFILE_DISABLE=1 anchor test --skip-build` for the native test suite.
 - **macOS:** `solana-test-validator` fails to unpack its genesis archive
   (`extra entry found: "._genesis.bin"`) unless `COPYFILE_DISABLE=1` is set —
   it stops macOS from writing AppleDouble `._` files into the archive.

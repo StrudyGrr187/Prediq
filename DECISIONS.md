@@ -247,14 +247,14 @@
    Anchor-Runtime im Bundle. Discriminators + Account-Layout sind gegen
    `programs/league_pool/src/lib.rs` gepinnt; nach `anchor build` gegen die
    generierte IDL zu verifizieren. Die Program-ID
-   (`B7HVwixWVUSfNvffJrJ7y941AGnZuQPztQYfPj87C9Z`) ist die aktuelle Devnet-
+   (`GTiYr57XKqZaptN4m67CnSq2FGuLHhJVdGTDhcwvW5Nq`) ist die aktuelle Devnet-
    Deploy-ID und stammt aus dem committeten
    `target/deploy`-Keypair und ist über `declare_id!`, `Anchor.toml` und
-   `.env.example` konsistent gehalten; die reale Devnet-Deploy-ID entsteht beim
-   ersten `anchor deploy` (dann `anchor keys sync`). `packages/contracts/Cargo.lock`
-   ist für reproduzierbare Builds committet und pinnt `proc-macro2 = 1.0.94`
-   (ab 1.0.95 ist `Span::source_file` entfernt, das anchor-syn 0.30.1 für den
-   IDL-Build braucht) + `rayon = 1.10` (ab 1.11 rustc ≥ 1.80). `anchor test`
+   `.env.example` konsistent gehalten. `packages/contracts/Cargo.lock` ist für
+   reproduzierbare Builds committet und pinnt `proc-macro2 = 1.0.95`; der
+   Deploy-Build nutzt `anchor build --no-idl`, weil anchor-syn 0.30.1 für die
+   IDL-Generierung `Span::source_file` erwartet. Dazu kommt `rayon = 1.10`
+   (ab 1.11 rustc ≥ 1.80). `anchor test`
    läuft mit **20 grünen Tests** (2 Happy-Paths + alle 12 Angriffsfälle inkl.
    Subcases + Deadline/League-Full-Guards); auf macOS `COPYFILE_DISABLE=1` für
    den Test-Validator. Details + Host-rustc-Constraint in packages/contracts/README.md.
