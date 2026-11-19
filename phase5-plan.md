@@ -22,15 +22,20 @@ dem erfolgreichen On-Chain-Smoke-Test; UI-Polish ist danach der letzte Schritt.
 - [x] Devnet-Smoke-Test als `pnpm --filter @prediq/contracts devnet:smoke`
       angelegt.
 - [x] `league_pool` auf Devnet deployt: `GTiYr57XKqZaptN4m67CnSq2FGuLHhJVdGTDhcwvW5Nq`.
-- [ ] Smoke-Test erfolgreich ausgeführt — benötigt noch ausreichend SOL auf
-      dem lokalen Test-Payer für Wallet-Funding und Account-Rent.
+- [x] Release-Gates als `pnpm release:check` und GitHub-Workflow automatisiert.
+- [x] Vite-Chunking gehärtet; kein JS-Chunk über 500 kB nach Minifizierung.
+- [x] Smoke-Test erfolgreich ausgeführt; der öffentliche RPC kann bei
+      Wiederholungen zeitweise mit `429` rate-limiten.
+- [x] Anchor-Security-Suite lokal grün: 20 Tests, inklusive der 12
+      festgelegten Angriffsfälle.
 - [ ] Browser-E2E mit echter Wallet-Signatur.
-- [ ] Release-Checkliste und CI-Gate.
+- [x] Release-Checkliste als `pnpm release:check` und CI-Gate dokumentiert.
 
 ## Exit-Kriterien
 
 - Beide Devnet-Smoke-Szenarien bestehen und die Vaults sind danach leer.
 - `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` sind grün.
-- `COPYFILE_DISABLE=1 anchor test --skip-build` ist grün.
+- `RUSTUP_TOOLCHAIN=1.78.0 COPYFILE_DISABLE=1 anchor test --skip-build` ist grün
+  (20 Tests).
 - Keine Secrets in Git; Devnet-only-Hinweise bleiben sichtbar.
 - Der bezahlte Flow ist mit einer echten Test-Wallet nachvollziehbar.

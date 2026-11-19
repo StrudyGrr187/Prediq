@@ -13,17 +13,8 @@
 //
 // Uses your local Solana keypair (~/.config/solana/id.json or $SOLANA_KEYPAIR)
 // as payer + mint authority. Run: `node scripts/devnet-setup.mjs <cmd> ...`.
-import {
-  Connection,
-  Keypair,
-  LAMPORTS_PER_SOL,
-  PublicKey,
-} from '@solana/web3.js'
-import {
-  createMint,
-  getOrCreateAssociatedTokenAccount,
-  mintTo,
-} from '@solana/spl-token'
+import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js'
+import { createMint, getOrCreateAssociatedTokenAccount, mintTo } from '@solana/spl-token'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
