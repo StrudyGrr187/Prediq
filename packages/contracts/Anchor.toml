@@ -6,10 +6,10 @@ resolution = true
 skip-lint = false
 
 [programs.devnet]
-league_pool = "AuyW4yHoXnjGPgfzF9pUSfFHeqoCDnxmN1cFbZNxtvAj"
+league_pool = "B7HVwixWVUSfNvffJrJ7y941AGnZuQPztQYfPj87C9Z"
 
 [programs.localnet]
-league_pool = "AuyW4yHoXnjGPgfzF9pUSfFHeqoCDnxmN1cFbZNxtvAj"
+league_pool = "B7HVwixWVUSfNvffJrJ7y941AGnZuQPztQYfPj87C9Z"
 
 [registry]
 url = "https://api.apr.dev"

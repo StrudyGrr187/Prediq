@@ -8,7 +8,7 @@
 import { Connection, Keypair, PublicKey } from 'npm:@solana/web3.js@1'
 import bs58 from 'npm:bs58@6'
 
-const DEFAULT_PROGRAM_ID = 'AuyW4yHoXnjGPgfzF9pUSfFHeqoCDnxmN1cFbZNxtvAj'
+const DEFAULT_PROGRAM_ID = 'B7HVwixWVUSfNvffJrJ7y941AGnZuQPztQYfPj87C9Z'
 const enc = new TextEncoder()
 
 /** Anchor global instruction discriminators = sha256("global:<name>")[..8]. */

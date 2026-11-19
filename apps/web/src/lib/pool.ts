@@ -39,7 +39,7 @@ import { cosignCreateLeague } from './leagues'
 
 // ------------------------------------------------------------------ config
 
-const DEFAULT_PROGRAM_ID = 'AuyW4yHoXnjGPgfzF9pUSfFHeqoCDnxmN1cFbZNxtvAj'
+const DEFAULT_PROGRAM_ID = 'B7HVwixWVUSfNvffJrJ7y941AGnZuQPztQYfPj87C9Z'
 const DEFAULT_USDC_MINT = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'
 const DEFAULT_RPC = 'https://api.devnet.solana.com'
 

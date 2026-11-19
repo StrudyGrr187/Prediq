@@ -247,7 +247,8 @@
    Anchor-Runtime im Bundle. Discriminators + Account-Layout sind gegen
    `programs/league_pool/src/lib.rs` gepinnt; nach `anchor build` gegen die
    generierte IDL zu verifizieren. Die Program-ID
-   (`AuyW4yHoXnjGPgfzF9pUSfFHeqoCDnxmN1cFbZNxtvAj`) stammt aus dem committeten
+   (`B7HVwixWVUSfNvffJrJ7y941AGnZuQPztQYfPj87C9Z`) ist die aktuelle Devnet-
+   Deploy-ID und stammt aus dem committeten
    `target/deploy`-Keypair und ist über `declare_id!`, `Anchor.toml` und
    `.env.example` konsistent gehalten; die reale Devnet-Deploy-ID entsteht beim
    ersten `anchor deploy` (dann `anchor keys sync`). `packages/contracts/Cargo.lock`

@@ -4,7 +4,8 @@ On-chain USDC prize-pool escrow for Prediq prediction leagues. **Devnet only,
 unaudited.** This program custodies user funds — no mainnet deploy without an
 external security audit AND a legal/regulatory review (gambling law, AT/EU).
 
-- Program id: `AuyW4yHoXnjGPgfzF9pUSfFHeqoCDnxmN1cFbZNxtvAj` — from the committed
+- Program id: `B7HVwixWVUSfNvffJrJ7y941AGnZuQPztQYfPj87C9Z` — deployed to Devnet and
+  kept in sync across the committed
   `target/deploy/league_pool-keypair.json` (kept in sync across `declare_id!`,
   `Anchor.toml` and `.env.example` via `anchor keys sync`). The REAL devnet
   program id is fixed at the first `anchor deploy`; re-run `anchor keys sync` and

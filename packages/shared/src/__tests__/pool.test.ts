@@ -49,7 +49,7 @@ describe('pool schemas', () => {
 
   it('validates a pool snapshot', () => {
     const parsed = poolInfoSchema.parse({
-      onChainAddress: 'AuyW4yHoXnjGPgfzF9pUSfFHeqoCDnxmN1cFbZNxtvAj',
+      onChainAddress: 'B7HVwixWVUSfNvffJrJ7y941AGnZuQPztQYfPj87C9Z',
       mint: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
       buyIn: 5_000_000,
       totalPool: 15_000_000,
@@ -64,7 +64,7 @@ describe('pool schemas', () => {
   it('rejects splits that do not sum to 10000', () => {
     expect(() =>
       poolInfoSchema.parse({
-        onChainAddress: 'AuyW4yHoXnjGPgfzF9pUSfFHeqoCDnxmN1cFbZNxtvAj',
+        onChainAddress: 'B7HVwixWVUSfNvffJrJ7y941AGnZuQPztQYfPj87C9Z',
         mint: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
         buyIn: 5_000_000,
         totalPool: 15_000_000,

@@ -22,7 +22,7 @@ use anchor_lang::prelude::*;
 use anchor_spl::associated_token::AssociatedToken;
 use anchor_spl::token::{self, Mint, Token, TokenAccount, Transfer};
 
-declare_id!("AuyW4yHoXnjGPgfzF9pUSfFHeqoCDnxmN1cFbZNxtvAj");
+declare_id!("B7HVwixWVUSfNvffJrJ7y941AGnZuQPztQYfPj87C9Z");
 
 /// Basis points denominator: payout splits must sum to exactly 10000.
 pub const TOTAL_BPS: u16 = 10_000;
