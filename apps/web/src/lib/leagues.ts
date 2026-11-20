@@ -97,6 +97,14 @@ const RPC_ERROR_COPY: Record<string, string> = {
   wrong_authority: 'Die Settlement-Konfiguration stimmt nicht überein.',
   wrong_fee_payer: 'Die verbundene Wallet ist nicht der Ersteller.',
   undecodable_tx: 'Die Transaktion konnte nicht gelesen werden. Bitte neu starten.',
+  unexpected_ix_count: 'Die Transaktion enthält unerwartete Daten. Bitte neu starten.',
+  wrong_instruction: 'Die Transaktion ist keine Liga-Erstellung. Bitte neu starten.',
+  undecodable_args: 'Die Liga-Parameter konnten nicht gelesen werden. Bitte neu starten.',
+  wrong_league_pda: 'Die Liga-Adresse passt nicht zum Entwurf. Bitte neu starten.',
+  not_found: 'Liga-Entwurf nicht gefunden. Bitte neu starten.',
+  not_paid_league: 'Der Liga-Einsatz ist nicht korrekt gesetzt.',
+  no_deadline: 'Die Liga hat keine gültige Beitrittsfrist.',
+  invalid_state: 'Der Liga-Entwurf ist nicht mehr offen.',
   paid_join_failed: 'Dein Beitritt konnte nicht bestätigt werden. Nochmal versuchen?',
   lock_failed: 'Die Liga konnte nicht gestartet werden. Nochmal versuchen?',
   cancel_failed: 'Die Liga konnte nicht abgesagt werden. Nochmal versuchen?',
@@ -374,6 +382,10 @@ export async function cosignCreateLeague(leagueId: string, txBase64: string): Pr
   })
   if (error || !data?.tx) {
     let code = 'cosign_failed'
+    if (data && typeof data === 'object' && 'error' in data) {
+      const responseCode = (data as { error?: unknown }).error
+      if (typeof responseCode === 'string' && responseCode in RPC_ERROR_COPY) code = responseCode
+    }
     const context = error && 'context' in error ? (error as { context?: Response }).context : null
     if (context) {
       try {
