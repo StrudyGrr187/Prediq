@@ -86,6 +86,17 @@ const RPC_ERROR_COPY: Record<string, string> = {
   invalid_address: 'Die Liga-Adresse ist ungültig.',
   already_created: 'Diese Liga wurde bereits angelegt.',
   cosign_failed: 'Die Liga konnte nicht vorbereitet werden. Nochmal versuchen?',
+  invalid_request: 'Die Liga-Anfrage ist ungültig. Bitte neu versuchen.',
+  wrong_program: 'Die Devnet-Konfiguration stimmt nicht überein.',
+  league_id_mismatch: 'Die Liga-Daten sind veraltet. Bitte neu starten.',
+  buy_in_mismatch: 'Der Einsatz hat sich geändert. Bitte neu starten.',
+  max_members_mismatch: 'Die Mitgliederzahl hat sich geändert. Bitte neu starten.',
+  deadline_mismatch: 'Die Beitrittsfrist hat sich geändert. Bitte neu starten.',
+  splits_mismatch: 'Die Auszahlungsregeln haben sich geändert. Bitte neu starten.',
+  wrong_creator: 'Die Wallet passt nicht zum Liga-Entwurf.',
+  wrong_authority: 'Die Settlement-Konfiguration stimmt nicht überein.',
+  wrong_fee_payer: 'Die verbundene Wallet ist nicht der Ersteller.',
+  undecodable_tx: 'Die Transaktion konnte nicht gelesen werden. Bitte neu starten.',
   paid_join_failed: 'Dein Beitritt konnte nicht bestätigt werden. Nochmal versuchen?',
   lock_failed: 'Die Liga konnte nicht gestartet werden. Nochmal versuchen?',
   cancel_failed: 'Die Liga konnte nicht abgesagt werden. Nochmal versuchen?',
@@ -361,7 +372,19 @@ export async function cosignCreateLeague(leagueId: string, txBase64: string): Pr
   const { data, error } = await client.functions.invoke('cosign-create-league', {
     body: { league_id: leagueId, tx: txBase64 },
   })
-  if (error || !data?.tx) throw new LeagueError('cosign_failed')
+  if (error || !data?.tx) {
+    let code = 'cosign_failed'
+    const context = error && 'context' in error ? (error as { context?: Response }).context : null
+    if (context) {
+      try {
+        const body = (await context.clone().json()) as { error?: string }
+        if (body.error && body.error in RPC_ERROR_COPY) code = body.error
+      } catch {
+        // Keep the stable generic copy when the function returned no JSON body.
+      }
+    }
+    throw new LeagueError(code)
+  }
   return z.string().min(1).parse(data.tx)
 }
 

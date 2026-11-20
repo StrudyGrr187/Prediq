@@ -26,40 +26,52 @@ export function useNotifications() {
 
   // Realtime subscription for instant in-app alerts
   let channel: RealtimeChannel | null = null
+  let subscribedUserId: string | null = null
+  let subscriptionGeneration = 0
+
+  function removeChannel() {
+    if (!channel || !supabase) return
+    void supabase.removeChannel(channel)
+    channel = null
+    subscribedUserId = null
+  }
 
   watch(
     () => auth.user?.id,
     (userId) => {
-      if (channel) {
-        channel.unsubscribe()
-        channel = null
-      }
+      if (userId === subscribedUserId) return
+
+      subscriptionGeneration++
+      removeChannel()
       if (!userId || !supabase) return
 
-      channel = supabase
-        .channel(`user-notifications:${userId}`)
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'notifications',
-            filter: `user_id=eq.${userId}`,
-          },
-          () => {
-            void qc.invalidateQueries({ queryKey: notificationKeys.mine() })
-          },
-        )
-        .subscribe()
+      const generation = subscriptionGeneration
+      const nextChannel = supabase.channel(`user-notifications:${userId}`)
+      nextChannel.on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          void qc.invalidateQueries({ queryKey: notificationKeys.mine() })
+        },
+      )
+      channel = nextChannel
+      subscribedUserId = userId
+
+      void nextChannel.subscribe(() => {
+        if (generation !== subscriptionGeneration && channel === nextChannel) removeChannel()
+      })
     },
     { immediate: true },
   )
 
   onScopeDispose(() => {
-    if (channel) {
-      channel.unsubscribe()
-      channel = null
-    }
+    subscriptionGeneration++
+    removeChannel()
   })
 
   const unreadCount = computed(
