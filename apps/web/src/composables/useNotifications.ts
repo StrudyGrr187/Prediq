@@ -30,10 +30,10 @@ export function useNotifications() {
   let subscriptionGeneration = 0
 
   function removeChannel() {
-    if (!channel || !supabase) return
-    void supabase.removeChannel(channel)
+    const current = channel
     channel = null
     subscribedUserId = null
+    if (current && supabase) void supabase.removeChannel(current)
   }
 
   watch(
@@ -46,7 +46,7 @@ export function useNotifications() {
       if (!userId || !supabase) return
 
       const generation = subscriptionGeneration
-      const nextChannel = supabase.channel(`user-notifications:${userId}`)
+      const nextChannel = supabase.channel(`user-notifications:${userId}:${generation}`)
       nextChannel.on(
         'postgres_changes',
         {
@@ -61,10 +61,7 @@ export function useNotifications() {
       )
       channel = nextChannel
       subscribedUserId = userId
-
-      void nextChannel.subscribe(() => {
-        if (generation !== subscriptionGeneration && channel === nextChannel) removeChannel()
-      })
+      void nextChannel.subscribe()
     },
     { immediate: true },
   )
