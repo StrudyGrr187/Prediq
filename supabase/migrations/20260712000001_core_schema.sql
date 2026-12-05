@@ -36,7 +36,8 @@ create table public.leagues (
   payout_splits jsonb not null default '[5000, 3000, 2000]'::jsonb,
   status text not null default 'draft'
     check (status in ('draft', 'open', 'live', 'settling', 'settled', 'cancelled')),
-  invite_code text not null unique default encode(gen_random_bytes(6), 'hex'),
+  -- Schema-qualified: migration runners need not have `extensions` on their search_path.
+  invite_code text not null unique default encode(extensions.gen_random_bytes(6), 'hex'),
   is_public boolean not null default false,
   created_at timestamptz not null default now()
 );

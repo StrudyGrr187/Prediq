@@ -502,3 +502,21 @@ Architektur im Detail: `docs/HYBRID-WALLET.md`. Mit Codex in drei Runden abgesti
     - Bewusst nicht geändert (Codex-Einwand): „Offene Tipps“ zählt bei Ligen ohne
       Spieltag-Zeitraum die ganze Saison — `leagues_range_order` erzwingt beide Grenzen
       oder keine, und ohne Grenzen gilt die Liga die ganze Saison (wie die Tipp-Prüfung).
+18. **`pg_net` per Migration (`20261205000001_pg_net.sql`).** Die Cron-Jobs rufen Edge
+    Functions über `pg_net` auf. Lokal ist die Erweiterung immer an, ein frisches
+    Cloud-Projekt hat sie nicht — die Jobs wären dort still gescheitert. Die Migration
+    legt sie im Schema `extensions` an wie der lokale Stack; lokal ändert sie nichts.
+19. **Erstes Cloud-Deployment (2026-12-05): Supabase `zahkvpzvnsbyyiuknopc`, Cloudflare Pages
+    `prediq.pages.dev`.**
+    - Der Produktions-Build stürzte beim Laden ab (`setting 'byteLength'`): `manualChunks`
+      verteilte CJS-Pakete (buffer, base64-js, bn.js) auf `vendor` und `solana`, die sich
+      gegenseitig importierten. Jetzt liegt aller Fremdcode in einem `vendor`-Chunk. Der
+      Dev-Server zeigt solche Fehler nie — Produktions-Builds werden vor dem Deploy im
+      Browser geprüft (`vite preview`).
+    - `core_schema` ruft `extensions.gen_random_bytes` schema-qualifiziert auf: Die CLI spielt
+      Migrationen über eine temporäre Login-Rolle ohne `extensions` im Suchpfad ein.
+    - Pages als Direct Upload (klassisches Pages, `wrangler pages deploy`), kein
+      Git-Anschluss: Automatische Deploys kommen über GitHub Actions.
+    - Mail-Vorlagen und eigene Absender gibt es im Free-Plan nur mit eigenem SMTP. Ohne ihn
+      erreichen Login-Links nur Mitglieder der Supabase-Organisation; Fremde melden sich per
+      Google an.

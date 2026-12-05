@@ -25,20 +25,14 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
+        // All third-party code (and Rollup's virtual helpers) in ONE chunk. Split
+        // across several, CJS packages such as buffer/base64-js/bn.js imported
+        // each other in a chunk cycle: whichever chunk ran second saw
+        // uninitialised exports and the production build crashed on load
+        // ("Cannot set properties of undefined (setting 'byteLength')").
+        // The dev server never shows this — always smoke-test `vite build`.
         manualChunks(id) {
-          if (
-            id.includes('node_modules/@wallet-standard/') ||
-            id.includes('node_modules/@solana/wallet-adapter-')
-          ) {
-            return 'wallet'
-          }
-          if (id.includes('node_modules/@solana/') || id.includes('node_modules/@coral-xyz/')) {
-            return 'solana'
-          }
-          if (id.includes('node_modules/@supabase/')) return 'supabase'
-          if (id.includes('node_modules/@tanstack/')) return 'query'
-          if (id.includes('node_modules/motion-v/')) return 'motion'
-          if (id.includes('node_modules/')) return 'vendor'
+          if (id.includes('node_modules') || id.startsWith('\0')) return 'vendor'
         },
       },
     },
