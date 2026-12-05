@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { LeagueError } from '@/lib/leagues'
 import { useAuthStore } from '@/stores/auth'
 import { useAuthGate } from '@/composables/useAuthGate'
-import { useLeaguePreview, useJoinLeague } from '@/composables/useLeagues'
+import { useLeaguePreview, useJoinLeague, useMyLeagues } from '@/composables/useLeagues'
 import { usePoolInfo } from '@/composables/usePool'
 import LeaguePreview from '@/components/leagues/LeaguePreview.vue'
 import BuyInSheet from '@/components/leagues/BuyInSheet.vue'
-import WalletModal from '@/components/WalletModal.vue'
+import LedgerJoinSheet from '@/components/leagues/LedgerJoinSheet.vue'
+import AuthModal from '@/components/AuthModal.vue'
 import Btn from '@/components/Btn.vue'
 
 const route = useRoute()
@@ -22,22 +23,46 @@ const preview = useLeaguePreview(code)
 const join = useJoinLeague()
 const joinError = ref<string | null>(null)
 const buyInSheetOpen = ref(false)
+const ledgerSheetOpen = ref(false)
 
-/** Paid leagues take the on-chain buy-in flow (BuyInSheet); free ones don't. */
-const isPaid = computed(() => (preview.data.value?.buy_in_lamports ?? 0) > 0)
+/** Ledger leagues pay from the balance; legacy on-chain leagues keep BuyInSheet. */
+const isLedger = computed(() => preview.data.value?.custody === 'ledger')
+const isPaid = computed(() => !isLedger.value && (preview.data.value?.buy_in_lamports ?? 0) > 0)
 const previewId = computed(() => preview.data.value?.id ?? '')
 const pool = usePoolInfo(previewId, {
   enabled: () => isPaid.value && !!preview.data.value?.on_chain_address,
 })
 
+// The preview only exists while a league takes members (codes must not reveal
+// running leagues). A member opening their own old invite goes to the league.
+const myLeagues = useMyLeagues()
+watch(
+  [() => preview.error.value, () => myLeagues.data.value],
+  ([err, mine]) => {
+    if (!(err instanceof LeagueError) || err.code !== 'invalid_code' || !mine) return
+    const own = mine.find((l) => l.invite_code === code.value)
+    if (own) void router.replace(`/ligen/${own.id}`)
+  },
+  { immediate: true },
+)
+
 const previewErrorCopy = computed(() => {
   const err = preview.error.value
   if (!err) return null
+  if (err instanceof LeagueError && err.code === 'invalid_code') {
+    return 'Diesen Code kennen wir nicht – oder die Liga hat schon begonnen.'
+  }
   return err instanceof LeagueError ? err.message : 'Konnte die Liga nicht laden.'
 })
 
 function onJoin() {
   joinError.value = null
+  if (isLedger.value) {
+    gate.run(() => {
+      ledgerSheetOpen.value = true
+    })
+    return
+  }
   // Paid: gate auth, then open the buy-in sheet (never an optimistic join).
   if (isPaid.value) {
     gate.run(() => {
@@ -64,6 +89,7 @@ async function doJoin() {
 
 function onJoined(leagueId: string) {
   buyInSheetOpen.value = false
+  ledgerSheetOpen.value = false
   void router.push(`/ligen/${leagueId}`)
 }
 </script>
@@ -124,6 +150,15 @@ function onJoined(leagueId: string) {
       @joined="onJoined"
     />
 
-    <WalletModal :open="gate.modalOpen.value" @close="gate.cancel" />
+    <LedgerJoinSheet
+      v-if="preview.data.value && isLedger"
+      :open="ledgerSheetOpen"
+      :preview="preview.data.value"
+      :code="code"
+      @close="ledgerSheetOpen = false"
+      @joined="onJoined"
+    />
+
+    <AuthModal :open="gate.modalOpen.value" @close="gate.cancel" />
   </div>
 </template>

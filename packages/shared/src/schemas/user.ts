@@ -3,7 +3,8 @@ import { walletAddressSchema } from './common'
 
 export const userSchema = z.object({
   id: z.uuid(),
-  wallet_address: walletAddressSchema,
+  // Phase 7: Google/e-mail accounts start without a wallet.
+  wallet_address: walletAddressSchema.nullable(),
   username: z.string().min(2).max(32).nullable(),
   avatar_url: z.string().nullable(),
   created_at: z.string(),

@@ -78,11 +78,21 @@ Deno.serve(async (req) => {
       }),
       signal: AbortSignal.timeout(15_000),
     })
+    const body = await res.json().catch(() => null)
     if (!res.ok) {
-      console.error('sync-fixtures returned', res.status)
-      return json({ error: 'sync_failed' }, 502)
+      console.error('sync-fixtures returned', res.status, body)
+      return json({ error: 'sync_failed', detail: body }, 502)
     }
-    return json({ ok: true, result: await res.json().catch(() => null) })
+
+    // sync-fixtures reports per-target failures in a 200 response so a batch
+    // can continue. For this single-league request, surface that failure as an
+    // HTTP error; otherwise the browser would show a permanent loading state.
+    const failed = Array.isArray(body?.results)
+      ? body.results.find((result: { error?: string }) => result.error)
+      : null
+    if (failed) return json({ error: 'sync_failed', detail: failed }, 502)
+
+    return json({ ok: true, result: body })
   } catch (e) {
     const isTimeout = e instanceof DOMException && e.name === 'TimeoutError'
     console.error('sync-fixtures call failed', e instanceof Error ? e.message : e)

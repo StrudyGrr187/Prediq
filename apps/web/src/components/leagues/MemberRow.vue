@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { LeagueMember } from '@/lib/leagues'
-import { memberSince, truncateAddress } from '@/lib/format'
+import { memberSince, truncateAddress, avatarSeed, displayName as nameFor } from '@/lib/format'
 import GradientAvatar from '@/components/GradientAvatar.vue'
 import Btn from '@/components/Btn.vue'
 
@@ -15,9 +15,7 @@ const emit = defineEmits<{ remove: [userId: string] }>()
 
 const confirming = ref(false)
 
-const displayName = computed(
-  () => props.member.user.username ?? truncateAddress(props.member.user.wallet_address),
-)
+const displayName = computed(() => nameFor(props.member.user))
 </script>
 
 <template>
@@ -25,7 +23,7 @@ const displayName = computed(
     class="group flex items-center gap-3 rounded-(--radius-control) px-2 py-2.5 transition-colors duration-(--duration-fast) hover:bg-white/4"
   >
     <GradientAvatar
-      :seed="member.user.wallet_address"
+      :seed="avatarSeed(member.user)"
       :initial="member.user.username"
       :size="38"
       :label="displayName"
@@ -41,7 +39,10 @@ const displayName = computed(
         </span>
       </div>
       <p class="tabular truncate font-(family-name:--font-mono) text-xs text-(--color-ink-faint)">
-        {{ truncateAddress(member.user.wallet_address) }} · {{ memberSince(member.joined_at) }}
+        <template v-if="member.user.wallet_address">
+          {{ truncateAddress(member.user.wallet_address) }} ·
+        </template>
+        {{ memberSince(member.joined_at) }}
       </p>
     </div>
 

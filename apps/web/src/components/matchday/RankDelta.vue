@@ -9,19 +9,20 @@ const props = defineProps<{
 }>()
 
 const CONFIG: Record<RankDirection, { glyph: string; class: string; label: string }> = {
-  up: { glyph: '▲', class: 'text-(--color-win)', label: 'Plätze gutgemacht' },
-  down: { glyph: '▼', class: 'text-(--color-loss)', label: 'Plätze verloren' },
+  up: { glyph: '▲', class: 'text-(--color-win)', label: 'gutgemacht' },
+  down: { glyph: '▼', class: 'text-(--color-loss)', label: 'verloren' },
   new: { glyph: '•', class: 'text-(--color-accent)', label: 'neu in der Wertung' },
   same: { glyph: '–', class: 'text-(--color-ink-faint)', label: 'unverändert' },
 }
 
 const config = computed(() => CONFIG[props.direction])
 
-const srText = computed(() =>
-  props.places && (props.direction === 'up' || props.direction === 'down')
-    ? `${props.places} ${config.value.label}`
-    : config.value.label,
-)
+const srText = computed(() => {
+  const { label } = config.value
+  if (props.direction !== 'up' && props.direction !== 'down') return label
+  if (!props.places) return `Plätze ${label}`
+  return `${props.places} ${props.places === 1 ? 'Platz' : 'Plätze'} ${label}`
+})
 </script>
 
 <template>

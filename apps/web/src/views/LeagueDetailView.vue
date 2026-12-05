@@ -3,7 +3,14 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { formatUsdc, presetLabelFor, type ClaimVariant, type LeagueStatus } from '@prediq/shared'
 import { useAuthStore } from '@/stores/auth'
-import { useLeague, useLeagueBindingStatus, useRemoveMember } from '@/composables/useLeagues'
+import {
+  useLeague,
+  useLeagueBindingStatus,
+  useLeagueMoney,
+  useLedgerLeagueActions,
+  useRemoveMember,
+  useRequestLeagueSync,
+} from '@/composables/useLeagues'
 import { useScores } from '@/composables/useMatchday'
 import {
   useClaim,
@@ -22,10 +29,12 @@ import CompetitionBadge from '@/components/leagues/CompetitionBadge.vue'
 import CompetitionBindSheet from '@/components/leagues/CompetitionBindSheet.vue'
 import LeagueStatusBadge from '@/components/leagues/LeagueStatusBadge.vue'
 import PoolPanel from '@/components/leagues/PoolPanel.vue'
+import LedgerPoolPanel from '@/components/leagues/LedgerPoolPanel.vue'
 import ClaimBanner from '@/components/leagues/ClaimBanner.vue'
 import ReconciliationBar from '@/components/leagues/ReconciliationBar.vue'
 import DevLifecyclePanel from '@/components/leagues/DevLifecyclePanel.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import WalletButton from '@/components/WalletButton.vue'
 import MatchdayView from '@/views/MatchdayView.vue'
 import LeaderboardTable from '@/components/matchday/LeaderboardTable.vue'
 
@@ -33,28 +42,45 @@ const route = useRoute()
 const auth = useAuthStore()
 
 const id = computed(() => String(route.params.id ?? ''))
-const league = useLeague(id)
+// Leagues are members-only data: guests get a sign-in prompt, not failing requests.
+const signedIn = computed(() => auth.isAuthenticated)
+const league = useLeague(id, { enabled: signedIn })
 const remove = useRemoveMember(id)
-const scores = useScores(id)
+const scores = useScores(id, { enabled: signedIn })
 const binding = useLeagueBindingStatus(id, { enabled: () => !!league.data.value })
+const requestSync = useRequestLeagueSync()
+
+async function onRetrySync() {
+  await requestSync.mutateAsync(id.value)
+  await binding.refetch()
+}
 
 const isAdmin = computed(() => !!auth.user && league.data.value?.creator_id === auth.user.id)
 
+// -------- Phase 7: ledger leagues — buy-in from the balance, payout to the balance --------
+const isLedger = computed(() => league.data.value?.custody === 'ledger')
+const money = useLeagueMoney(id, { enabled: () => isLedger.value })
+const ledgerActions = useLedgerLeagueActions(id)
+const ledgerError = ref<string | null>(null)
+
 // -------- Phase 3: paid-league escrow (pool panel, status badge, claim) --------
+// "Paid" covers both custody kinds (badge, info rows); everything chain-specific
+// below is gated on `isOnchainPaid` so ledger leagues never touch the escrow.
 const isPaid = computed(() => (league.data.value?.buy_in_lamports ?? 0) > 0)
-const hasChain = computed(() => !!league.data.value?.on_chain_address)
+const isOnchainPaid = computed(() => isPaid.value && !isLedger.value)
+const hasChain = computed(() => isOnchainPaid.value && !!league.data.value?.on_chain_address)
 const dbStatus = computed<LeagueStatus | null>(
   () => (league.data.value?.status as LeagueStatus) ?? null,
 )
-const isDraftPaid = computed(() => isPaid.value && dbStatus.value === 'draft')
+const isDraftPaid = computed(() => isOnchainPaid.value && dbStatus.value === 'draft')
 // Read the on-chain pool whenever there's an escrow to read: linked leagues, and
 // the creator's own draft (so a PDA that exists but was never linked can be
 // reconciled). readPoolInfo derives the PDA from the league id, not the DB flag.
 const poolEnabled = computed(
-  () => isPaid.value && (hasChain.value || (isAdmin.value && isDraftPaid.value)),
+  () => isOnchainPaid.value && (hasChain.value || (isAdmin.value && isDraftPaid.value)),
 )
 const pool = usePoolInfo(id, { enabled: () => poolEnabled.value })
-const memberClaim = useMemberClaim(id, { enabled: () => isPaid.value && hasChain.value })
+const memberClaim = useMemberClaim(id, { enabled: () => hasChain.value })
 const claim = useClaim(id)
 
 // -------- Reconciliation: escrow exists on-chain but the DB never linked it -----
@@ -70,14 +96,49 @@ const lifecycle = useLeagueLifecycle(id)
 const startDialogOpen = ref(false)
 const cancelDialogOpen = ref(false)
 const canStart = computed(() => isAdmin.value && isPaid.value && dbStatus.value === 'open')
+// Ledger leagues: the creator may cancel only before the start (afterwards only
+// an admin can, with a reason). Legacy escrow leagues keep their old rule.
 const canCancel = computed(
-  () => isAdmin.value && isPaid.value && (dbStatus.value === 'open' || dbStatus.value === 'live'),
+  () =>
+    isAdmin.value &&
+    isPaid.value &&
+    (isLedger.value
+      ? dbStatus.value === 'draft' || dbStatus.value === 'open'
+      : dbStatus.value === 'open' || dbStatus.value === 'live'),
+)
+const startBusy = computed(() =>
+  isLedger.value ? ledgerActions.start.isPending.value : lifecycle.pending.value === 'lock',
+)
+const cancelBusy = computed(() =>
+  isLedger.value ? ledgerActions.cancel.isPending.value : lifecycle.pending.value === 'cancel',
 )
 async function onStart() {
+  if (isLedger.value) {
+    ledgerError.value = null
+    try {
+      await ledgerActions.start.mutateAsync()
+      startDialogOpen.value = false
+    } catch (e) {
+      ledgerError.value = e instanceof Error ? e.message : 'Hat nicht geklappt.'
+      startDialogOpen.value = false
+    }
+    return
+  }
   const ok = await lifecycle.run('lock')
   if (ok) startDialogOpen.value = false
 }
 async function onCancel() {
+  if (isLedger.value) {
+    ledgerError.value = null
+    try {
+      await ledgerActions.cancel.mutateAsync()
+      cancelDialogOpen.value = false
+    } catch (e) {
+      ledgerError.value = e instanceof Error ? e.message : 'Hat nicht geklappt.'
+      cancelDialogOpen.value = false
+    }
+    return
+  }
   const ok = await lifecycle.run('cancel')
   if (ok) cancelDialogOpen.value = false
 }
@@ -113,7 +174,7 @@ const chainState = computed(() => pool.data.value?.state ?? null)
 /** Which claim (if any) the current user can act on. */
 const claimBanner = computed<{ variant: ClaimVariant; amount: number; claimed: boolean } | null>(
   () => {
-    if (!isPaid.value) return null
+    if (!isOnchainPaid.value) return null
     const m = memberClaim.data.value
     const state = chainState.value
     if (!m || !state) return null
@@ -130,7 +191,7 @@ const claimBanner = computed<{ variant: ClaimVariant; amount: number; claimed: b
 /** Settled, but the current member didn't win — a quiet line, never loss-coloured. */
 const settledNoWin = computed(
   () =>
-    isPaid.value &&
+    isOnchainPaid.value &&
     chainState.value === 'settled' &&
     !!memberClaim.data.value &&
     memberClaim.data.value.claimableAmount === 0,
@@ -142,6 +203,12 @@ async function onClaim() {
 }
 
 const sheetOpen = ref(false)
+// Inviting makes no sense once nobody can join any more.
+const canInvite = computed(() => {
+  const status = dbStatus.value
+  if (status === 'settled' || status === 'cancelled') return false
+  return !isLedger.value || status === 'open' || status === 'draft'
+})
 const bindSheetOpen = ref(false)
 const removingId = ref<string | null>(null)
 
@@ -156,6 +223,8 @@ const tabs: { key: Tab; label: string }[] = [
 const currentUserId = computed(() => auth.user?.id ?? null)
 
 const myScore = computed(() => {
+  // A cancelled league has no ranking worth showing (stakes went back).
+  if (league.data.value?.status === 'cancelled') return null
   const row = scores.data.value?.find((s) => s.user_id === currentUserId.value)
   return row ? { rank: row.rank, points: row.points } : null
 })
@@ -200,7 +269,7 @@ const sortedMembers = computed<LeagueMember[]>(() => {
 })
 
 const payoutLabel = computed(() => {
-  const splits = pool.data.value?.payoutSplits
+  const splits = isLedger.value ? money.data.value?.payout_splits : pool.data.value?.payoutSplits
   if (splits && splits.length) return splits.map((bps) => Math.round(bps / 100)).join(' / ')
   return '50 / 30 / 20'
 })
@@ -220,8 +289,18 @@ const infoRows = computed(() => {
       value: isPaid.value ? formatUsdc(l.buy_in_lamports) : 'Kostenlos',
       mono: isPaid.value,
     },
-    { label: 'Auszahlung', value: payoutLabel.value, mono: true },
   ]
+  if (isPaid.value) rows.push({ label: 'Auszahlung', value: `${payoutLabel.value} %`, mono: true })
+  if (l.matchday_from !== null && l.matchday_to !== null) {
+    rows.push({
+      label: 'Spieltage',
+      value:
+        l.matchday_from === l.matchday_to
+          ? `${l.matchday_from}`
+          : `${l.matchday_from}–${l.matchday_to}`,
+      mono: true,
+    })
+  }
   return rows
 })
 
@@ -237,12 +316,44 @@ async function onRemove(userId: string) {
 
 <template>
   <div>
-    <div v-if="league.isPending.value" class="text-sm text-(--color-ink-dim)">Lade Liga …</div>
+    <div
+      v-if="!auth.ready || (signedIn && league.isPending.value)"
+      class="text-sm text-(--color-ink-dim)"
+    >
+      Lade Liga …
+    </div>
+
+    <EmptyState
+      v-else-if="!signedIn"
+      title="Melde dich an, um diese Liga zu sehen"
+      description="Mit Google, E-Mail oder Wallet — in wenigen Sekunden."
+    >
+      <template #icon>
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          class="size-6"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4 21a8 8 0 0 1 16 0" />
+        </svg>
+      </template>
+      <template #action>
+        <div class="min-w-52">
+          <WalletButton />
+        </div>
+      </template>
+    </EmptyState>
 
     <EmptyState
       v-else-if="!league.data.value"
       title="Liga nicht gefunden"
-      description="Vielleicht wurdest du entfernt oder der Link stimmt nicht. Melde dich an, um deine Ligen zu sehen."
+      description="Vielleicht wurdest du entfernt oder der Link stimmt nicht."
     >
       <template #action>
         <Btn variant="secondary" to="/ligen">Zu meinen Ligen</Btn>
@@ -303,7 +414,7 @@ async function onRemove(userId: string) {
             </p>
           </div>
         </div>
-        <Btn variant="ghost" size="sm" class="shrink-0" @click="sheetOpen = true">
+        <Btn v-if="canInvite" variant="ghost" size="sm" class="shrink-0" @click="sheetOpen = true">
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -325,7 +436,17 @@ async function onRemove(userId: string) {
       </p>
 
       <!-- Prize pool (paid leagues) -->
-      <PoolPanel v-if="isPaid && pool.data.value" :pool="pool.data.value" class="mt-6" />
+      <LedgerPoolPanel
+        v-if="isLedger && money.data.value"
+        :money="money.data.value"
+        :current-user-id="currentUserId"
+        class="mt-6"
+      />
+      <PoolPanel
+        v-else-if="isOnchainPaid && pool.data.value"
+        :pool="pool.data.value"
+        class="mt-6"
+      />
 
       <!-- Tabs -->
       <nav
@@ -359,7 +480,10 @@ async function onRemove(userId: string) {
           :current-user-id="currentUserId"
           :my-score="myScore"
           :is-admin="isAdmin"
+          :matchday-from="league.data.value.matchday_from"
+          :matchday-to="league.data.value.matchday_to"
           @bind="bindSheetOpen = true"
+          @retry-sync="onRetrySync"
         />
       </section>
 
@@ -475,13 +599,17 @@ async function onRemove(userId: string) {
                     variant="secondary"
                     size="sm"
                     block
-                    :loading="lifecycle.pending.value === 'lock'"
+                    :loading="startBusy"
                     @click="startDialogOpen = true"
                   >
                     Liga starten
                   </Btn>
                   <p class="mt-1.5 text-xs text-(--color-ink-faint)">
-                    Sperrt den Beitritt und startet die Wertung.
+                    {{
+                      isLedger
+                        ? 'Schließt den Beitritt jetzt statt beim ersten Anpfiff.'
+                        : 'Sperrt den Beitritt und startet die Wertung.'
+                    }}
                   </p>
                 </div>
                 <Btn
@@ -489,11 +617,14 @@ async function onRemove(userId: string) {
                   variant="danger"
                   size="sm"
                   block
-                  :loading="lifecycle.pending.value === 'cancel'"
+                  :loading="cancelBusy"
                   @click="cancelDialogOpen = true"
                 >
                   Liga absagen
                 </Btn>
+                <p v-if="ledgerError" class="text-xs text-(--color-loss)" role="alert">
+                  {{ ledgerError }}
+                </p>
               </div>
             </div>
           </div>
@@ -502,7 +633,7 @@ async function onRemove(userId: string) {
 
       <!-- Dev lifecycle panel (env-gated, Devnet test tooling) -->
       <DevLifecyclePanel
-        v-if="devPanelEnabled && isAdmin && isPaid"
+        v-if="devPanelEnabled && isAdmin && isOnchainPaid"
         :chain-state="chainState"
         :on-chain-address="league.data.value.on_chain_address"
         :lifecycle-pending="lifecycle.pending.value"
@@ -518,7 +649,7 @@ async function onRemove(userId: string) {
         title="Liga starten?"
         body="Danach kann niemand mehr beitreten und die Wertung beginnt."
         confirm-label="Liga starten"
-        :busy="lifecycle.pending.value === 'lock'"
+        :busy="startBusy"
         @confirm="onStart"
         @cancel="startDialogOpen = false"
       />
@@ -529,7 +660,7 @@ async function onRemove(userId: string) {
         body="Alle Teilnehmer bekommen ihren Einsatz zurück. Das lässt sich nicht rückgängig machen."
         confirm-label="Liga absagen"
         destructive
-        :busy="lifecycle.pending.value === 'cancel'"
+        :busy="cancelBusy"
         @confirm="onCancel"
         @cancel="cancelDialogOpen = false"
       />

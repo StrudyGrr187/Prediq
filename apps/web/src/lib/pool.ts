@@ -439,7 +439,12 @@ export async function readUsdcBalance(owner: string): Promise<number> {
 // ---------------------------------------------------------------- errors
 
 export type PoolTxCode =
-  'no_wallet' | 'user_rejected' | 'insufficient_funds' | 'confirm_failed' | 'unknown'
+  | 'no_wallet'
+  | 'wallet_mismatch'
+  | 'user_rejected'
+  | 'insufficient_funds'
+  | 'confirm_failed'
+  | 'unknown'
 
 /** Wraps wallet/chain failures with a stable code the UI maps to German copy. */
 export class PoolTxError extends Error {
@@ -455,6 +460,7 @@ export class PoolTxError extends Error {
 export function classifyTxError(e: unknown): PoolTxCode {
   if (e instanceof PoolTxError) return e.code
   const msg = (e instanceof Error ? e.message : String(e)).toLowerCase()
+  if (msg.includes('wallet_mismatch')) return 'wallet_mismatch'
   if (
     msg.includes('user rejected') ||
     msg.includes('rejected the request') ||

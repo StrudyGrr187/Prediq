@@ -63,11 +63,26 @@ function notificationCopy(n: Notification): { title: string; subtitle: string } 
         title: 'Neues Mitglied beigetreten',
         subtitle: `${p.member_name ?? 'Jemand'} ist der Liga „${p.league_name ?? ''}“ beigetreten.`,
       }
-    case 'league_status':
-      return {
-        title: 'Liga-Status aktualisiert',
-        subtitle: `„${p.league_name ?? ''}“ ist jetzt ${p.status === 'live' ? 'gestartet' : p.status}.`,
+    case 'league_status': {
+      // Never show the raw DB status (English) — map the known transitions.
+      const name = `„${p.league_name ?? ''}“`
+      if (p.status === 'live') {
+        return { title: 'Liga gestartet', subtitle: `${name} läuft. Die Tipps sind geschlossen.` }
       }
+      if (p.status === 'settled') {
+        return {
+          title: 'Liga abgerechnet',
+          subtitle: `${name} ist abgerechnet. Schau dir deinen Platz an.`,
+        }
+      }
+      if (p.status === 'cancelled') {
+        return {
+          title: 'Liga abgesagt',
+          subtitle: `${name} wurde abgesagt. Einsätze sind zurück in der Kasse.`,
+        }
+      }
+      return { title: 'Liga aktualisiert', subtitle: `Neuigkeiten in ${name}.` }
+    }
     case 'claim_available':
       return {
         title: 'Gewinn abholbar!',

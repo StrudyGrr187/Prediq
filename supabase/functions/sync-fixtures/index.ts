@@ -176,7 +176,20 @@ Deno.serve(async (req) => {
 
   const results: Array<{ target: Target; synced: number; skipped?: string; error?: string }> = []
 
+  // Simulated competitions (Prediq Testliga) are driven in-database by sim_run;
+  // they must never hit API-Football nor be overwritten by it.
+  const { data: simRows, error: simErr } = await db
+    .from('competitions')
+    .select('competition_id')
+    .eq('provider', 'simulated')
+  if (simErr) return json({ error: 'internal error' }, 500)
+  const simulated = new Set((simRows ?? []).map((r) => r.competition_id))
+
   for (const t of targets) {
+    if (simulated.has(t.competition_id)) {
+      results.push({ target: t, synced: 0, skipped: 'simulated' })
+      continue
+    }
     try {
       if (mode === 'schedule' && !(await shouldSchedule(db, t))) {
         results.push({ target: t, synced: 0, skipped: 'throttled' })
@@ -196,6 +209,28 @@ Deno.serve(async (req) => {
       console.error('sync failed', t, message)
       await recordSync(db, t, mode, message).catch(() => undefined)
       results.push({ target: t, synced: 0, error: message })
+    }
+  }
+
+  // Scheduled runs show up in job_runs / health (targeted calls do not).
+  if (competition_id === undefined) {
+    const failed = results.filter((r) => r.error)
+    const { data: runId } = await db.rpc('job_start', {
+      p_job: 'sync-fixtures',
+      p_lease_seconds: 60,
+    })
+    if (runId !== null) {
+      await db.rpc('job_finish', {
+        p_run_id: runId,
+        p_ok: failed.length === 0,
+        p_details: { mode, targets: results.length, failed: failed.length },
+        p_error: failed.length
+          ? failed
+              .map((r) => r.error)
+              .join('; ')
+              .slice(0, 900)
+          : null,
+      })
     }
   }
 

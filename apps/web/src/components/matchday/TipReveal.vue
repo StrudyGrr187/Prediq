@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { AnimatePresence, motion, useReducedMotion } from 'motion-v'
 import { classifyHit, type Fixture } from '@prediq/shared'
 import type { PredictionRow } from '@/lib/matchday'
-import { truncateAddress } from '@/lib/format'
+import { avatarSeed, displayName as accountName } from '@/lib/format'
 import GradientAvatar from '@/components/GradientAvatar.vue'
 
 const props = defineProps<{
@@ -35,7 +35,7 @@ function isExact(row: PredictionRow): boolean {
 }
 
 function displayName(row: PredictionRow): string {
-  return row.user.username ?? truncateAddress(row.user.wallet_address)
+  return accountName(row.user)
 }
 
 const sortedOthers = computed(() =>
@@ -89,7 +89,7 @@ const itemAnimate = computed(() => (reduced.value ? { opacity: 1 } : { opacity: 
           class="flex items-center gap-1.5"
         >
           <GradientAvatar
-            :seed="row.user.wallet_address"
+            :seed="avatarSeed(row.user)"
             :initial="row.user.username"
             :size="18"
             :label="displayName(row)"

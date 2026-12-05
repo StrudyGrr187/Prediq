@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { avatarSeed, formatDateTime } from '@/lib/format'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   DEFAULT_PAYOUT_SPLITS,
@@ -14,12 +15,10 @@ import {
 } from '@prediq/shared'
 import { useAuthStore } from '@/stores/auth'
 import { useAuthGate } from '@/composables/useAuthGate'
-import { useCompetitions, useCreateLeague } from '@/composables/useLeagues'
-import { useCreatePaidLeague } from '@/composables/usePool'
-import { computeJoinDeadlineUnix } from '@/lib/pool'
+import { useCompetitionMatchdays, useCompetitions, useCreateLeague } from '@/composables/useLeagues'
+import { useMyWallet, usePublicConfig } from '@/composables/useWallet'
 import Btn from '@/components/Btn.vue'
-import WalletModal from '@/components/WalletModal.vue'
-import CreateLeagueSheet from './CreateLeagueSheet.vue'
+import AuthModal from '@/components/AuthModal.vue'
 import LeagueCard from './LeagueCard.vue'
 import WizardProgress from './WizardProgress.vue'
 import PresetCard from './PresetCard.vue'
@@ -42,11 +41,16 @@ export interface CreatedPayload {
 
 const emit = defineEmits<{ created: [payload: CreatedPayload] }>()
 
+/** The simulated test competition — always has open matchdays on testnet. */
+const TEST_COMPETITION_ID = 9001
+
 const router = useRouter()
 const auth = useAuthStore()
 const gate = useAuthGate()
 const create = useCreateLeague()
 const competitions = useCompetitions()
+const config = usePublicConfig()
+const wallet = useMyWallet()
 
 const STEPS = [
   { key: 'name', title: 'Wie heißt deine Liga?', label: 'Name' },
@@ -69,15 +73,61 @@ const form = reactive({
   custom: { ...SCORING_PRESETS.classic } as ScoringRuleset,
   maxMembers: 50,
   buyInMode: 'free' as 'free' | 'paid',
-  // Buy-in as a decimal USDC value (the field the user edits); 0 while free.
+  // Buy-in as a decimal value (the field the user edits); 0 while free.
   buyInUsdc: 5,
+  matchdayFrom: null as number | null,
+  matchdayTo: null as number | null,
+  isPublic: false,
 })
 
-// ---- buy-in (paid leagues) ----
-const create2 = useCreatePaidLeague()
-const createSheetOpen = ref(false)
+// ---- buy-in (paid leagues: paid from the balance, held in the league pool) ----
+const paidAvailable = computed(() => config.data.value?.paid_leagues_enabled ?? false)
 const isPaid = computed(() => form.buyInMode === 'paid')
 const buyInBaseUnits = computed(() => (isPaid.value ? usdcToBaseUnits(form.buyInUsdc) : 0))
+const payoutPreview = DEFAULT_PAYOUT_SPLITS.map((bps) => Math.round(bps / 100)).join(' / ')
+
+/** The selection behind the competition id (drives season, card and range). */
+const selectedCompetition = computed(
+  () =>
+    (competitions.data.value ?? []).find((c) => c.competition_id === form.competitionId) ?? null,
+)
+
+// A paid league covers a fixed matchday range: it locks at the first kickoff
+// and settles once the last match is scored.
+const matchdays = useCompetitionMatchdays(() => (isPaid.value ? form.competitionId : null))
+const openMatchdays = computed(() => (matchdays.data.value ?? []).filter((m) => !m.started))
+const toOptions = computed(() =>
+  openMatchdays.value.filter((m) => m.matchday >= (form.matchdayFrom ?? 0)),
+)
+const rangeStart = computed(
+  () => openMatchdays.value.find((m) => m.matchday === form.matchdayFrom) ?? null,
+)
+const rangeEnd = computed(
+  () => openMatchdays.value.find((m) => m.matchday === form.matchdayTo) ?? null,
+)
+
+watch(
+  openMatchdays,
+  (list) => {
+    if (!isPaid.value) return
+    const has = (n: number | null) => n !== null && list.some((m) => m.matchday === n)
+    if (!has(form.matchdayFrom)) form.matchdayFrom = list[0]?.matchday ?? null
+    if (!has(form.matchdayTo) || (form.matchdayTo ?? 0) < (form.matchdayFrom ?? 0)) {
+      form.matchdayTo = form.matchdayFrom
+    }
+  },
+  { immediate: true },
+)
+
+function onFromChange() {
+  if ((form.matchdayTo ?? 0) < (form.matchdayFrom ?? 0)) form.matchdayTo = form.matchdayFrom
+}
+
+const balance = computed(() => wallet.data.value?.balance ?? null)
+const shortBy = computed(() =>
+  isPaid.value && balance.value !== null ? Math.max(buyInBaseUnits.value - balance.value, 0) : 0,
+)
+
 const buyInError = computed(() => {
   if (!isPaid.value) return null
   const u = buyInBaseUnits.value
@@ -85,7 +135,19 @@ const buyInError = computed(() => {
   if (u > MAX_BUY_IN_BASE_UNITS) return `Höchstens ${formatUsdc(MAX_BUY_IN_BASE_UNITS)}.`
   return null
 })
-const payoutPreview = DEFAULT_PAYOUT_SPLITS.map((bps) => Math.round(bps / 100)).join(' / ')
+
+/** Everything that blocks a paid create, in the order the user fixes it. */
+const paidError = computed(() => {
+  if (!isPaid.value) return null
+  if (!paidAvailable.value) return 'Ligen mit Einsatz sind gerade pausiert.'
+  if (form.competitionId === null) return 'Wähle einen Wettbewerb für deine Liga.'
+  if (matchdays.isPending.value) return null
+  if (openMatchdays.value.length === 0)
+    return 'In diesem Wettbewerb ist gerade kein Spieltag offen.'
+  if (form.matchdayFrom === null || form.matchdayTo === null) return 'Wähle die Spieltage.'
+  if (shortBy.value > 0) return `Dir fehlen ${formatUsdc(shortBy.value)} für deinen Einsatz.`
+  return buyInError.value
+})
 
 function stepBuyIn(delta: number) {
   const next = Math.round((form.buyInUsdc + delta) * 100) / 100
@@ -98,16 +160,10 @@ const ruleset = computed<ScoringRuleset>(() =>
   form.presetKey === 'custom' ? form.custom : SCORING_PRESETS[form.presetKey],
 )
 
-/** The competition object behind the current selection (drives season + card). */
-const selectedCompetition = computed(
-  () =>
-    (competitions.data.value ?? []).find((c) => c.competition_id === form.competitionId) ?? null,
-)
-
 const current = computed(() => STEPS[step.value - 1]!)
 
 const previewMembers = computed(() =>
-  auth.user ? [{ seed: auth.user.wallet_address, initial: auth.user.username, label: null }] : [],
+  auth.user ? [{ seed: avatarSeed(auth.user), initial: auth.user.username, label: null }] : [],
 )
 
 const presetOptions = [
@@ -133,10 +189,22 @@ function clampMax(n: number) {
 
 function setBuyInMode(mode: 'free' | 'paid') {
   form.buyInMode = mode
+  if (mode !== 'paid') return
   // Paid leagues need at least one slot per payout tier — bump if below.
-  if (mode === 'paid' && form.maxMembers < DEFAULT_PAYOUT_SPLITS.length) {
+  if (form.maxMembers < DEFAULT_PAYOUT_SPLITS.length) {
     form.maxMembers = DEFAULT_PAYOUT_SPLITS.length
   }
+  // A paid league needs a schedule: default to the test league if nothing is bound.
+  if (form.competitionId === null) {
+    const list = competitions.data.value ?? []
+    const test = list.find((c) => c.competition_id === TEST_COMPETITION_ID)
+    form.competitionId = (test ?? list[0])?.competition_id ?? null
+  }
+}
+
+function goToTopic() {
+  direction.value = 'back'
+  step.value = 2
 }
 
 function validateStep1(): boolean {
@@ -154,7 +222,7 @@ function next() {
     direction.value = 'forward'
     step.value++
   } else {
-    void submit()
+    submit()
   }
 }
 
@@ -173,7 +241,7 @@ function submit() {
     step.value = 1
     return
   }
-  if (isPaid.value && buyInError.value) return
+  if (paidError.value) return
   gate.run(doCreate)
 }
 
@@ -190,88 +258,36 @@ function buildInput(): { input: CreateLeagueInput; competitionName: string | nul
       max_members: form.maxMembers,
       scoring_ruleset: ruleset.value,
       buy_in_lamports: buyInBaseUnits.value,
+      matchday_from: isPaid.value ? form.matchdayFrom : null,
+      matchday_to: isPaid.value ? form.matchdayTo : null,
+      is_public: form.isPublic,
     },
     competitionName: competition?.name ?? null,
   }
 }
 
-function emitCreated(
-  id: string,
-  invite_code: string,
-  input: CreateLeagueInput,
-  competitionName: string | null,
-) {
-  emit('created', {
-    id,
-    invite_code,
-    card: {
-      name: input.name,
-      description: input.description,
-      sport: input.sport,
-      season: input.season,
-      competitionName,
-      scoringRuleset: input.scoring_ruleset,
-      maxMembers: input.max_members,
-      buyIn: input.buy_in_lamports,
-    },
-  })
-}
-
-// The paid draft awaiting its on-chain create (kept for the retry path).
-const pendingCreate = ref<{
-  id: string
-  invite_code: string
-  input: CreateLeagueInput
-  competitionName: string | null
-  joinDeadlineUnix: number
-} | null>(null)
-
 async function doCreate() {
   submitError.value = null
   const { input, competitionName } = buildInput()
-
-  // Free league: unchanged instant path.
-  if (!isPaid.value) {
-    try {
-      const created = await create.mutateAsync({ input })
-      emitCreated(created.id, created.invite_code, input, competitionName)
-    } catch (e) {
-      submitError.value = e instanceof Error ? e.message : 'Hat nicht geklappt. Nochmal versuchen?'
-    }
-    return
-  }
-
-  // Paid league: create the DB draft, then the on-chain escrow via the wallet sheet.
   try {
-    const joinDeadlineUnix = computeJoinDeadlineUnix()
-    const created = await create.mutateAsync({ input, joinDeadlineUnix })
-    pendingCreate.value = { ...created, input, competitionName, joinDeadlineUnix }
-    createSheetOpen.value = true
-    await runOnChainCreate()
+    const created = await create.mutateAsync({ input })
+    emit('created', {
+      id: created.id,
+      invite_code: created.invite_code,
+      card: {
+        name: input.name,
+        description: input.description,
+        sport: input.sport,
+        season: input.season,
+        competitionName,
+        scoringRuleset: input.scoring_ruleset,
+        maxMembers: input.max_members,
+        buyIn: input.buy_in_lamports,
+      },
+    })
   } catch (e) {
     submitError.value = e instanceof Error ? e.message : 'Hat nicht geklappt. Nochmal versuchen?'
   }
-}
-
-async function runOnChainCreate() {
-  const p = pendingCreate.value
-  if (!p) return
-  const ok = await create2.run({
-    leagueId: p.id,
-    buyIn: p.input.buy_in_lamports,
-    payoutSplits: [...DEFAULT_PAYOUT_SPLITS],
-    joinDeadlineUnix: p.joinDeadlineUnix,
-    maxMembers: p.input.max_members,
-  })
-  if (ok) {
-    createSheetOpen.value = false
-    emitCreated(p.id, p.invite_code, p.input, p.competitionName)
-  }
-}
-
-function onSheetClose() {
-  createSheetOpen.value = false
-  create2.reset()
 }
 
 const mobilePreviewOpen = ref(false)
@@ -491,52 +507,157 @@ const mobilePreviewOpen = ref(false)
                   Ihr spielt um Ehre, nicht um Geld.
                 </p>
 
-                <!-- Paid amount -->
-                <div v-else class="mt-3 flex flex-col gap-2">
-                  <div class="flex items-center gap-3">
-                    <button
-                      type="button"
-                      class="glass flex size-10 items-center justify-center rounded-(--radius-control) text-lg text-(--color-ink-dim) transition-colors duration-(--duration-fast) hover:text-(--color-ink) disabled:opacity-40"
-                      aria-label="Weniger"
-                      :disabled="form.buyInUsdc <= 0.5"
-                      @click="stepBuyIn(-1)"
-                    >
-                      −
-                    </button>
-                    <div
-                      class="glass tabular flex flex-1 items-center justify-between rounded-(--radius-control) px-3.5 py-2.5"
-                    >
-                      <input
-                        v-model.number="form.buyInUsdc"
-                        type="number"
-                        min="0.5"
-                        max="1000"
-                        step="0.5"
-                        aria-label="Einsatz in USDC"
-                        class="w-full bg-transparent font-(family-name:--font-mono) text-lg outline-none"
-                      />
-                      <span
-                        class="ml-2 font-(family-name:--font-mono) text-sm text-(--color-ink-dim)"
+                <!-- Paid: amount, matchday range, balance -->
+                <div v-else class="mt-3 flex flex-col gap-4">
+                  <div class="flex flex-col gap-2">
+                    <div class="flex items-center gap-3">
+                      <button
+                        type="button"
+                        class="glass flex size-10 items-center justify-center rounded-(--radius-control) text-lg text-(--color-ink-dim) transition-colors duration-(--duration-fast) hover:text-(--color-ink) disabled:opacity-40"
+                        aria-label="Weniger"
+                        :disabled="form.buyInUsdc <= 0.5"
+                        @click="stepBuyIn(-1)"
                       >
-                        USDC
-                      </span>
+                        −
+                      </button>
+                      <div
+                        class="glass tabular flex flex-1 items-center justify-between rounded-(--radius-control) px-3.5 py-2.5"
+                      >
+                        <input
+                          v-model.number="form.buyInUsdc"
+                          type="number"
+                          min="0.5"
+                          max="1000"
+                          step="0.5"
+                          aria-label="Einsatz pro Person"
+                          class="w-full bg-transparent font-(family-name:--font-mono) text-lg outline-none"
+                        />
+                        <span
+                          class="ml-2 font-(family-name:--font-mono) text-sm text-(--color-ink-dim)"
+                        >
+                          USDC
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        class="glass flex size-10 items-center justify-center rounded-(--radius-control) text-lg text-(--color-ink-dim) transition-colors duration-(--duration-fast) hover:text-(--color-ink) disabled:opacity-40"
+                        aria-label="Mehr"
+                        :disabled="form.buyInUsdc >= 1000"
+                        @click="stepBuyIn(1)"
+                      >
+                        +
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      class="glass flex size-10 items-center justify-center rounded-(--radius-control) text-lg text-(--color-ink-dim) transition-colors duration-(--duration-fast) hover:text-(--color-ink) disabled:opacity-40"
-                      aria-label="Mehr"
-                      :disabled="form.buyInUsdc >= 1000"
-                      @click="stepBuyIn(1)"
-                    >
-                      +
-                    </button>
+                    <p class="text-xs text-(--color-ink-faint)">
+                      Verteilung {{ payoutPreview }} % — Platz 1 bekommt den größten Anteil.
+                    </p>
                   </div>
-                  <p v-if="buyInError" class="text-sm text-(--color-loss)">{{ buyInError }}</p>
+
+                  <!-- Competition + matchday range -->
+                  <div class="glass rounded-(--radius-card) p-4">
+                    <div class="flex items-center justify-between gap-3">
+                      <div class="min-w-0">
+                        <p class="text-xs text-(--color-ink-faint)">Wettbewerb</p>
+                        <p class="truncate text-sm font-medium">
+                          {{ selectedCompetition?.name ?? 'Noch keiner gewählt' }}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        class="shrink-0 text-sm font-medium text-(--color-accent) hover:underline"
+                        @click="goToTopic"
+                      >
+                        Ändern
+                      </button>
+                    </div>
+
+                    <div v-if="form.competitionId !== null" class="mt-4">
+                      <p v-if="matchdays.isPending.value" class="text-sm text-(--color-ink-dim)">
+                        Lade Spieltage …
+                      </p>
+                      <div v-else-if="openMatchdays.length > 0" class="grid grid-cols-2 gap-3">
+                        <label class="text-xs font-medium text-(--color-ink-dim)">
+                          Ab Spieltag
+                          <select
+                            v-model.number="form.matchdayFrom"
+                            class="glass mt-1 w-full rounded-(--radius-control) px-3 py-2 text-sm text-(--color-ink) outline-none focus-visible:border-(--color-accent)/50"
+                            @change="onFromChange"
+                          >
+                            <option
+                              v-for="m in openMatchdays"
+                              :key="m.matchday"
+                              :value="m.matchday"
+                            >
+                              {{ m.matchday }}
+                            </option>
+                          </select>
+                        </label>
+                        <label class="text-xs font-medium text-(--color-ink-dim)">
+                          Bis Spieltag
+                          <select
+                            v-model.number="form.matchdayTo"
+                            class="glass mt-1 w-full rounded-(--radius-control) px-3 py-2 text-sm text-(--color-ink) outline-none focus-visible:border-(--color-accent)/50"
+                          >
+                            <option v-for="m in toOptions" :key="m.matchday" :value="m.matchday">
+                              {{ m.matchday }}
+                            </option>
+                          </select>
+                        </label>
+                      </div>
+                      <p
+                        v-if="rangeStart"
+                        class="mt-3 text-xs leading-relaxed text-(--color-ink-faint)"
+                      >
+                        Beitritt bis zum Anpfiff am {{ formatDateTime(rangeStart.first_kickoff) }}.
+                        <template v-if="rangeEnd">
+                          Letzter Anpfiff {{ formatDateTime(rangeEnd.last_kickoff) }}, nach dem
+                          Abpfiff wird ausgezahlt.
+                        </template>
+                      </p>
+                    </div>
+                  </div>
+
+                  <!-- Balance -->
+                  <div
+                    v-if="auth.isAuthenticated"
+                    class="flex items-center justify-between gap-3 text-sm"
+                  >
+                    <span class="text-(--color-ink-dim)">
+                      Dein Guthaben:
+                      <span class="tabular font-(family-name:--font-mono) text-(--color-ink)">
+                        {{ balance === null ? '…' : formatUsdc(balance) }}
+                      </span>
+                    </span>
+                    <RouterLink
+                      v-if="shortBy > 0"
+                      to="/kasse"
+                      class="font-medium text-(--color-accent) hover:underline"
+                    >
+                      Aufladen
+                    </RouterLink>
+                  </div>
                   <p class="text-xs text-(--color-ink-faint)">
-                    {{ payoutPreview }} — Platz 1 bekommt den größten Anteil.
+                    Dein eigener Einsatz wird beim Erstellen abgebucht. Wird die Liga abgesagt,
+                    bekommen alle ihren Einsatz zurück.
                   </p>
+                  <p v-if="paidError" class="text-sm text-(--color-loss)">{{ paidError }}</p>
                 </div>
               </div>
+
+              <!-- Discoverability -->
+              <label class="flex cursor-pointer items-start gap-3">
+                <input
+                  v-model="form.isPublic"
+                  type="checkbox"
+                  class="mt-0.5 size-4 accent-(--color-accent)"
+                />
+                <span>
+                  <span class="text-sm font-medium">In „Entdecken“ zeigen</span>
+                  <span class="block text-xs text-(--color-ink-faint)">
+                    Jeder kann deine Liga finden und beitreten. Sonst nur mit Einladung.
+                  </span>
+                </span>
+              </label>
 
               <p v-if="submitError" class="text-sm text-(--color-loss)">{{ submitError }}</p>
             </div>
@@ -619,15 +740,7 @@ const mobilePreviewOpen = ref(false)
       </Btn>
     </footer>
 
-    <CreateLeagueSheet
-      :open="createSheetOpen"
-      :phase="create2.phase.value"
-      :error-code="create2.errorCode.value"
-      @retry="runOnChainCreate"
-      @close="onSheetClose"
-    />
-
-    <WalletModal :open="gate.modalOpen.value" @close="gate.cancel" />
+    <AuthModal :open="gate.modalOpen.value" @close="gate.cancel" />
   </div>
 </template>
 

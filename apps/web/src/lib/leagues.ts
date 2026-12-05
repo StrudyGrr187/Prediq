@@ -1,8 +1,13 @@
 import { z } from 'zod'
 import {
   competitionEmbedSchema,
+  competitionMatchdaySchema,
   competitionSchema,
   createLeagueInputSchema,
+  custodySchema,
+  leagueMoneySchema,
+  type CompetitionMatchday,
+  type LeagueMoney,
   leagueBindingStatusSchema,
   leaguePreviewSchema,
   scoringRulesetSchema,
@@ -19,7 +24,7 @@ import { supabase } from './supabase'
 
 const memberUserSchema = z.object({
   id: z.uuid(),
-  wallet_address: z.string(),
+  wallet_address: z.string().nullable(),
   username: z.string().nullable(),
   avatar_url: z.string().nullable(),
 })
@@ -49,6 +54,14 @@ const leagueWithMembersSchema = z.object({
   on_chain_address: z.string().nullable(),
   settled_tx: z.string().nullable(),
   cancelled_tx: z.string().nullable(),
+  // Phase 7: ledger custody + matchday range.
+  custody: custodySchema,
+  asset: z.string().nullable(),
+  matchday_from: z.number().int().nullable(),
+  matchday_to: z.number().int().nullable(),
+  locked_at: z.string().nullable(),
+  settled_at: z.string().nullable(),
+  is_public: z.boolean(),
   created_at: z.string(),
   members: z.array(memberSchema),
 })
@@ -57,7 +70,7 @@ export type LeagueMember = z.infer<typeof memberSchema>
 export type LeagueWithMembers = z.infer<typeof leagueWithMembersSchema>
 
 const LEAGUE_WITH_MEMBERS_SELECT =
-  'id, creator_id, name, description, sport, competition_id, season, max_members, scoring_ruleset, invite_code, status, buy_in_lamports, on_chain_address, settled_tx, cancelled_tx, created_at, competition:competitions(competition_id, name, country, logo_url, season_label), members:league_members(joined_at, user:users(id, wallet_address, username, avatar_url))'
+  'id, creator_id, name, description, sport, competition_id, season, max_members, scoring_ruleset, invite_code, status, buy_in_lamports, on_chain_address, settled_tx, cancelled_tx, custody, asset, matchday_from, matchday_to, locked_at, settled_at, is_public, created_at, competition:competitions(competition_id, name, country, logo_url, season_label), members:league_members(joined_at, user:users(id, wallet_address, username, avatar_url))'
 
 // ------------------------------------------------------------------ errors
 
@@ -67,7 +80,23 @@ const RPC_ERROR_COPY: Record<string, string> = {
   not_open: 'Diese Liga nimmt gerade niemanden auf.',
   already_member: 'Du bist schon dabei.',
   league_full: 'Diese Liga ist voll.',
-  not_authenticated: 'Bitte zuerst dein Wallet verbinden.',
+  not_authenticated: 'Bitte zuerst anmelden.',
+  insufficient_funds: 'Dein Guthaben reicht für den Einsatz nicht.',
+  account_frozen: 'Dein Konto ist gesperrt. Bitte melde dich beim Support.',
+  invalid_ruleset: 'Die Punkteregeln sind ungültig.',
+  invalid_max_members: 'Die Teilnehmerzahl passt nicht.',
+  invalid_range: 'Bitte wähle einen gültigen Zeitraum.',
+  range_without_fixtures: 'In diesem Zeitraum gibt es noch keine Spiele.',
+  range_required: 'Ligen mit Einsatz brauchen einen Zeitraum.',
+  range_started: 'Der Zeitraum hat schon begonnen. Wähle spätere Spieltage.',
+  invalid_buy_in: 'Der Einsatz muss zwischen 0,50 und 1000 liegen.',
+  paid_disabled: 'Ligen mit Einsatz sind gerade pausiert.',
+  league_locked: 'Die Liga läuft schon, das geht jetzt nicht mehr.',
+  not_enough_members: 'Für den Start fehlen noch Mitspieler.',
+  binding_fixed: 'Bei dieser Liga ist der Wettbewerb fest.',
+  league_closed: 'Diese Liga ist abgeschlossen.',
+  onchain_league: 'Diese Liga läuft über das alte On-Chain-Verfahren.',
+  not_ledger_league: 'Diese Aktion gibt es nur für Ligen mit Guthaben-Einsatz.',
   not_creator: 'Das darf nur der Liga-Admin.',
   cannot_remove_creator: 'Den Liga-Admin kannst du nicht entfernen.',
   league_not_found: 'Liga nicht gefunden.',
@@ -140,12 +169,26 @@ export async function fetchLeaguePreview(inviteCode: string): Promise<LeaguePrev
   return leaguePreviewSchema.parse(data)
 }
 
-/** All leagues the signed-in user can see (their memberships + created). */
+/**
+ * The signed-in user's leagues: memberships + created. RLS also lets everyone
+ * read PUBLIC leagues, so an unfiltered select would list every public league
+ * as "mine" (and Discover would hide its join button) — filter explicitly.
+ */
 export async function fetchMyLeagues(): Promise<LeagueWithMembers[]> {
   const client = requireClient()
+  const { data: session } = await client.auth.getSession()
+  const uid = session.session?.user.id
+  if (!uid) return []
+  const me = z.uuid().parse(uid)
+  // RLS lets everyone read public leagues, so "mine" needs an explicit filter:
+  // creator OR member. league_members is embedded twice — `members` lists
+  // everyone, `me` is narrowed to the caller — so one request answers it
+  // without shipping a growing id list through the URL.
   const { data, error } = await client
     .from('leagues')
-    .select(LEAGUE_WITH_MEMBERS_SELECT)
+    .select(`${LEAGUE_WITH_MEMBERS_SELECT}, me:league_members(user_id)`)
+    .eq('me.user_id', me)
+    .or(`creator_id.eq.${me},me.not.is.null`)
     .order('created_at', { ascending: false })
   if (error) throw toLeagueError(error.message)
   return z.array(leagueWithMembersSchema).parse(data ?? [])
@@ -207,42 +250,56 @@ export interface CreatedLeague {
 }
 
 /**
- * Insert a league (creator = auth user). For FREE leagues the creator's
- * membership is added atomically by the trigger. For PAID leagues the trigger
- * skips that (the creator pays into the pool like everyone else), the DB guard
- * forces status='draft' + no on_chain_address, and `join_deadline` is stored so
- * the co-sign verification can match the on-chain args byte for byte.
+ * Create a league through the validated create_league RPC (direct inserts are
+ * closed). Paid leagues are ledger leagues: the creator's buy-in moves from
+ * their balance into the pool atomically with the creation.
  */
-export async function createLeague(
-  input: CreateLeagueInput,
-  creatorId: string,
-  joinDeadlineUnix?: number,
-): Promise<CreatedLeague> {
+export async function createLeague(input: CreateLeagueInput): Promise<CreatedLeague> {
   const client = requireClient()
   const parsed = createLeagueInputSchema.parse(input)
-  const isPaid = parsed.buy_in_lamports > 0
-
-  const { data, error } = await client
-    .from('leagues')
-    .insert({
-      creator_id: creatorId,
-      name: parsed.name,
-      description: parsed.description,
-      sport: parsed.sport,
-      competition_id: parsed.competition_id,
-      season: parsed.season,
-      max_members: parsed.max_members,
-      scoring_ruleset: parsed.scoring_ruleset,
-      buy_in_lamports: parsed.buy_in_lamports,
-      status: isPaid ? 'draft' : 'open',
-      join_deadline:
-        isPaid && joinDeadlineUnix ? new Date(joinDeadlineUnix * 1000).toISOString() : null,
-    })
-    .select('id, invite_code')
-    .single()
+  const { data, error } = await client.rpc('create_league', {
+    p_name: parsed.name,
+    p_description: parsed.description,
+    p_competition_id: parsed.competition_id,
+    p_max_members: parsed.max_members,
+    p_scoring_ruleset: parsed.scoring_ruleset,
+    p_buy_in: parsed.buy_in_lamports,
+    p_matchday_from: parsed.matchday_from,
+    p_matchday_to: parsed.matchday_to,
+    p_is_public: parsed.is_public,
+  })
   if (error || !data) throw toLeagueError(error?.message)
-
   return z.object({ id: z.uuid(), invite_code: z.string() }).parse(data)
+}
+
+/** Creator starts a ledger league before the first kickoff (needs enough members). */
+export async function startLeague(leagueId: string): Promise<void> {
+  const { error } = await requireClient().rpc('start_league', { p_league_id: leagueId })
+  if (error) throw toLeagueError(error.message)
+}
+
+/** Creator cancels an open league; every buy-in goes back to the balances. */
+export async function cancelLeague(leagueId: string): Promise<void> {
+  const { error } = await requireClient().rpc('cancel_league', { p_league_id: leagueId })
+  if (error) throw toLeagueError(error.message)
+}
+
+/** Pool, lock time and payouts of a league (members, creator, public leagues). */
+export async function fetchLeagueMoney(leagueId: string): Promise<LeagueMoney | null> {
+  const { data, error } = await requireClient().rpc('get_league_money', { p_league_id: leagueId })
+  if (error) throw toLeagueError(error.message)
+  return data === null ? null : leagueMoneySchema.parse(data)
+}
+
+/** Matchdays of a competition for the wizard's range picker. */
+export async function fetchCompetitionMatchdays(
+  competitionId: number,
+): Promise<CompetitionMatchday[]> {
+  const { data, error } = await requireClient().rpc('get_competition_matchdays', {
+    p_competition_id: competitionId,
+  })
+  if (error) throw toLeagueError(error.message)
+  return z.array(competitionMatchdaySchema).parse(data ?? [])
 }
 
 /** Join a league by invite code. Returns the league id on success. */
@@ -342,21 +399,6 @@ export async function requestLeagueSync(leagueId: string): Promise<void> {
 }
 
 // ------------------------------------------------------------ paid / escrow
-
-/**
- * Record a paid membership AFTER the on-chain buy-in tx is confirmed. The chain
- * is the source of truth (Member PDA); this mirrors the join for RLS + the
- * leaderboard. Never called before `connection.confirmTransaction` resolves.
- */
-export async function confirmPaidJoin(leagueId: string, txSignature: string): Promise<string> {
-  const client = requireClient()
-  const { data, error } = await client.rpc('confirm_paid_join', {
-    p_league_id: leagueId,
-    p_tx_signature: txSignature,
-  })
-  if (error) throw toLeagueError(error.message)
-  return z.uuid().parse(data)
-}
 
 /** Record a confirmed winnings/refund claim (set-once, idempotent on the tx). */
 export async function recordClaim(leagueId: string, txSignature: string): Promise<void> {

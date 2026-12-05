@@ -52,6 +52,8 @@ const errorLine = computed(() => {
       return 'Zu wenig Test-USDC für den Einsatz.'
     case 'no_wallet':
       return 'Bitte zuerst dein Wallet verbinden.'
+    case 'wallet_mismatch':
+      return 'Phantom ist mit einem anderen Konto verbunden. Bitte abmelden und mit diesem Konto neu anmelden.'
     default:
       return 'Hat nicht geklappt. Versuch es gleich nochmal.'
   }

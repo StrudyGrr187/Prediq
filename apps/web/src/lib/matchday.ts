@@ -11,7 +11,7 @@ import { supabase } from './supabase'
 const memberUserSchema = z.object({
   id: z.uuid(),
   username: z.string().nullable(),
-  wallet_address: z.string(),
+  wallet_address: z.string().nullable(),
 })
 
 /** A tip visible to the current user (own always; others only after kickoff). */

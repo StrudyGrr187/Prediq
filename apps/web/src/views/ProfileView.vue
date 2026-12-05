@@ -4,7 +4,8 @@ import { formatUsdc, scorePrediction, type HitType } from '@prediq/shared'
 import { useAuthStore } from '@/stores/auth'
 import { useMyLeagues } from '@/composables/useLeagues'
 import { useUpdateUsername, useUserRecentActivity, useUserStats } from '@/composables/useStats'
-import { formatKickoff, truncateAddress } from '@/lib/format'
+import { avatarSeed, displayName, formatKickoff, truncateAddress } from '@/lib/format'
+import LinkWalletCard from '@/components/LinkWalletCard.vue'
 import GradientAvatar from '@/components/GradientAvatar.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import WalletButton from '@/components/WalletButton.vue'
@@ -25,7 +26,7 @@ type Tab = 'history' | 'leagues'
 const activeTab = ref<Tab>('history')
 
 async function copyAddress() {
-  if (!auth.user) return
+  if (!auth.user?.wallet_address) return
   await navigator.clipboard.writeText(auth.user.wallet_address)
   copied.value = true
   setTimeout(() => (copied.value = false), 1500)
@@ -98,7 +99,7 @@ function hitBadge(hit: HitType): { label: string; class: string } {
   <div>
     <h1 class="font-(family-name:--font-display) text-2xl font-semibold md:text-3xl">Profil</h1>
     <p class="mt-1 text-sm text-(--color-ink-dim)">
-      Deine Tipp-Historie, Statistiken und Wallet-Verwaltung.
+      Deine Tipp-Historie, Statistiken und Konto-Einstellungen.
     </p>
 
     <!-- Wenn authentifiziert -->
@@ -109,8 +110,8 @@ function hitBadge(hit: HitType): { label: string; class: string } {
       >
         <div class="flex items-center gap-4">
           <GradientAvatar
-            :seed="auth.user.wallet_address"
-            :initial="auth.user.username ?? auth.user.wallet_address"
+            :seed="avatarSeed(auth.user)"
+            :initial="auth.user.username ?? auth.user.email ?? auth.user.wallet_address"
             :size="64"
           />
 
@@ -145,7 +146,7 @@ function hitBadge(hit: HitType): { label: string; class: string } {
             <!-- Normalanzeige Username -->
             <div v-else class="flex items-center gap-2">
               <p class="font-(family-name:--font-display) text-xl font-semibold">
-                {{ auth.user.username ?? 'Anonymer Tipper' }}
+                {{ displayName(auth.user) }}
               </p>
               <button
                 type="button"
@@ -169,7 +170,10 @@ function hitBadge(hit: HitType): { label: string; class: string } {
             </div>
 
             <!-- Wallet & Copy -->
-            <div class="mt-1 flex items-center gap-2">
+            <p v-if="auth.user.email" class="mt-1 text-xs text-(--color-ink-dim)">
+              {{ auth.user.email }}
+            </p>
+            <div v-if="auth.user.wallet_address" class="mt-1 flex items-center gap-2">
               <button
                 type="button"
                 class="inline-flex items-center gap-1.5 font-(family-name:--font-mono) text-xs text-(--color-ink-dim) transition-colors hover:text-(--color-ink)"
@@ -192,7 +196,7 @@ function hitBadge(hit: HitType): { label: string; class: string } {
                 </svg>
               </button>
               <span class="rounded bg-white/6 px-1.5 py-0.5 text-[10px] text-(--color-ink-faint)">
-                Solana Devnet
+                Testnetz
               </span>
             </div>
           </div>
@@ -202,6 +206,17 @@ function hitBadge(hit: HitType): { label: string; class: string } {
           <Btn variant="ghost" size="sm" @click="auth.signOut()"> Abmelden </Btn>
         </div>
       </div>
+
+      <LinkWalletCard v-if="!auth.user.wallet_address" />
+
+      <RouterLink
+        v-if="auth.isAdmin"
+        to="/admin"
+        class="glass flex items-center justify-between rounded-(--radius-card) p-5 transition-colors duration-(--duration-fast) hover:border-(--color-accent)/40 md:hidden"
+      >
+        <span class="font-semibold">Admin-Bereich</span>
+        <span class="text-sm text-(--color-ink-dim)">Öffnen</span>
+      </RouterLink>
 
       <!-- Stats Grid -->
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 md:gap-4">
@@ -432,7 +447,7 @@ function hitBadge(hit: HitType): { label: string; class: string } {
     <div v-else class="mt-8">
       <EmptyState
         title="Nicht angemeldet"
-        description="Verbinde deine Wallet und melde dich mit einer kostenlosen Signatur an."
+        description="Melde dich mit Google, E-Mail oder Wallet an."
       >
         <template #action>
           <div class="min-w-52">

@@ -2,14 +2,14 @@
 import { computed } from 'vue'
 import { formatUsdc } from '@prediq/shared'
 import { useAuthStore } from '@/stores/auth'
-import { useWalletStore } from '@/stores/wallet'
+import { useMyWallet } from '@/composables/useWallet'
 import { useMyLeagues } from '@/composables/useLeagues'
 import { useDashboardFeed, useUserStats } from '@/composables/useStats'
 import WalletButton from '@/components/WalletButton.vue'
 import Btn from '@/components/Btn.vue'
 import CountdownPill from '@/components/matchday/CountdownPill.vue'
 
-const wallet = useWalletStore()
+const myWallet = useMyWallet()
 const auth = useAuthStore()
 const leagues = useMyLeagues()
 const stats = useUserStats()
@@ -18,8 +18,11 @@ const feed = useDashboardFeed(6)
 const leagueCount = computed(() => leagues.data.value?.length ?? 0)
 
 const steps = computed(() => [
-  { label: 'Wallet verbinden', done: wallet.connected },
-  { label: 'Mit Signatur anmelden', done: auth.isAuthenticated },
+  { label: 'Anmelden mit Google, E-Mail oder Wallet', done: auth.isAuthenticated },
+  {
+    label: 'Test-Guthaben in der Kasse holen',
+    done: (myWallet.data.value?.balance ?? 0) > 0 || leagueCount.value > 0,
+  },
   { label: 'Liga erstellen & Freunde einladen', done: leagueCount.value > 0 },
 ])
 
@@ -42,13 +45,17 @@ const statCards = computed(() => {
     {
       label: 'Offene Tipps',
       value: String(openCount),
-      subtext: openCount > 0 ? 'Tipps ausstehend' : 'Alle Spiele getippt',
+      subtext: !auth.isAuthenticated
+        ? 'Nach dem Anmelden'
+        : openCount > 0
+          ? 'Tipps ausstehend'
+          : 'Alle Spiele getippt',
       highlight: openCount > 0,
     },
     {
       label: 'Preispool gesamt',
       value: formatUsdc(poolLamports),
-      subtext: 'Devnet USDC',
+      subtext: 'Test-Guthaben',
       highlight: false,
     },
     {
@@ -70,7 +77,7 @@ const statCards = computed(() => {
           Übersicht
         </h1>
         <p class="mt-1 text-sm text-(--color-ink-dim)">
-          Tippen mit Freunden — der Preispool liegt transparent on-chain.
+          Tippen mit Freunden — um Ehre oder um einen gemeinsamen Topf.
         </p>
       </div>
 

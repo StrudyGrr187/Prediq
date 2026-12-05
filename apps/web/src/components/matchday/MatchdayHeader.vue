@@ -10,6 +10,8 @@ const props = defineProps<{
   totalCount: number
   /** Kickoff of the next still-open fixture, drives the deadline countdown. */
   nextDeadline: string | null
+  /** Every fixture is finished (or called off) — nothing left to watch. */
+  isOver?: boolean
 }>()
 
 const emit = defineEmits<{ prev: []; next: [] }>()
@@ -19,7 +21,7 @@ const title = computed(() => (props.matchday !== null ? `Spieltag ${props.matchd
 
 <template>
   <div
-    class="glass sticky top-[52px] z-10 -mx-4 mb-4 flex items-center justify-between gap-3 border-0 border-b border-(--color-glass-border) px-4 py-3 md:top-0 md:-mx-10 md:px-10"
+    class="glass sticky top-[52px] z-10 -mx-4 mb-1 flex items-center justify-between gap-3 border-0 border-b border-(--color-glass-border) px-4 py-3 md:top-0 md:mx-0 md:rounded-(--radius-card) md:border md:px-4"
   >
     <div class="flex items-center gap-1.5">
       <button
@@ -71,7 +73,9 @@ const title = computed(() => (props.matchday !== null ? `Spieltag ${props.matchd
       <span v-if="openCount > 0" class="tabular font-(family-name:--font-mono)">
         Noch {{ openCount }} offen
       </span>
-      <span v-else class="text-(--color-ink-faint)">Alle getippt</span>
+      <span v-else-if="totalCount > 0" class="text-(--color-ink-faint)">
+        {{ isOver ? 'Beendet' : 'Läuft' }}
+      </span>
       <template v-if="openCount > 0 && nextDeadline">
         <span class="text-(--color-ink-faint)" aria-hidden="true">·</span>
         <CountdownPill :kickoff-at="nextDeadline" prefix="schließt in" />

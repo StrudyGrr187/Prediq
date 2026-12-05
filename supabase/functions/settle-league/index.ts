@@ -16,6 +16,7 @@
 //     reclaim their buy-in.
 //   * "all graded fixtures final" — refuses to settle while any fixture of the
 //     bound competition+season is still scheduled/live/postponed.
+import { Buffer } from 'node:buffer'
 import { z } from 'npm:zod@4'
 import { PublicKey, Transaction, TransactionInstruction } from 'npm:@solana/web3.js@1'
 import { createClient } from 'npm:@supabase/supabase-js@2'

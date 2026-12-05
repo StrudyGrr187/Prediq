@@ -11,8 +11,9 @@
     "start": "bash scripts/dev-all.sh",
     "dev": "pnpm --filter @prediq/web dev",
     "build": "pnpm -r build",
-    "release:check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "release:check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm functions:check && pnpm build",
     "test": "pnpm -r test",
+    "test:db": "supabase test db",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -21,6 +22,9 @@
     "db:stop": "supabase stop",
     "db:reset": "supabase db reset",
     "functions:serve": "supabase functions serve --no-verify-jwt --env-file supabase/functions/.env",
+    "functions:check": "bash scripts/check-functions.sh",
+    "testnet:setup": "node packages/contracts/scripts/setup-testnet.mjs setup",
+    "testnet:fund": "node packages/contracts/scripts/setup-testnet.mjs fund",
     "prepare": "husky"
   },
   "devDependencies": {

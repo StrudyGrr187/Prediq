@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="de">
+  <body
+    style="
+      margin: 0;
+      padding: 32px 16px;
+      background: #0b0e14;
+      font-family:
+        -apple-system,
+        Segoe UI,
+        Roboto,
+        sans-serif;
+      color: #e6e9f0;
+    "
+  >
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+      <tr>
+        <td align="center">
+          <table
+            role="presentation"
+            width="100%"
+            style="max-width: 440px; background: #141924; border-radius: 16px; padding: 32px"
+          >
+            <tr>
+              <td>
+                <p style="margin: 0 0 24px; font-size: 20px; font-weight: 600">
+                  Prediq<span style="color: #4c7dff">.</span>
+                </p>
+                <p style="margin: 0 0 8px; font-size: 18px; font-weight: 600">
+                  Willkommen bei Prediq
+                </p>
+                <p style="margin: 0 0 24px; font-size: 14px; line-height: 1.5; color: #a3abbd">
+                  Tipp auf den Button, um dein Konto zu bestätigen und loszulegen. Der Link gilt
+                  eine Stunde und funktioniert nur einmal.
+                </p>
+                <a
+                  href="{{ .ConfirmationURL }}"
+                  style="
+                    display: inline-block;
+                    background: #4c7dff;
+                    color: #ffffff;
+                    text-decoration: none;
+                    font-weight: 600;
+                    font-size: 14px;
+                    padding: 12px 20px;
+                    border-radius: 10px;
+                  "
+                  >Jetzt anmelden</a
+                >
+                <p style="margin: 24px 0 0; font-size: 12px; line-height: 1.5; color: #6b7389">
+                  Du hast das nicht angefordert? Dann ignorier diese Mail einfach — ohne den Link
+                  passiert nichts.
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

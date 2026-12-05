@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { motion, useReducedMotion } from 'motion-v'
 import { compareForRank, rankDelta, tokens } from '@prediq/shared'
 import type { ScoreRow } from '@/lib/matchday'
-import { truncateAddress } from '@/lib/format'
+import { avatarSeed, displayName } from '@/lib/format'
 import LeaderboardRow from './LeaderboardRow.vue'
 
 const props = defineProps<{
@@ -37,7 +37,7 @@ const ordered = computed(() => {
   }))
   mapped.sort((a, b) => compareForRank(a, b))
   return mapped.map(({ row }) => {
-    const name = row.user.username ?? truncateAddress(row.user.wallet_address)
+    const name = displayName(row.user)
     return {
       userId: row.user_id,
       rank: row.rank,
@@ -47,7 +47,7 @@ const ordered = computed(() => {
           ? Math.abs(row.previous_rank - row.rank)
           : undefined,
       name,
-      walletAddress: row.user.wallet_address,
+      walletAddress: avatarSeed(row.user),
       username: row.user.username,
       points: row.points,
       exactHits: row.exact_hits,

@@ -14,6 +14,12 @@ export const notificationKeys = {
   mine: () => [...notificationKeys.all, 'mine'] as const,
 }
 
+// A composable can be mounted more than once (for example during route/layout
+// transitions). Supabase returns the existing channel for an already-used
+// topic, so the topic must be unique across composable instances as well as
+// across auth changes.
+let notificationChannelInstance = 0
+
 export function useNotifications() {
   const auth = useAuthStore()
   const qc = useQueryClient()
@@ -46,7 +52,8 @@ export function useNotifications() {
       if (!userId || !supabase) return
 
       const generation = subscriptionGeneration
-      const nextChannel = supabase.channel(`user-notifications:${userId}:${generation}`)
+      const instance = ++notificationChannelInstance
+      const nextChannel = supabase.channel(`user-notifications:${userId}:${generation}:${instance}`)
       nextChannel.on(
         'postgres_changes',
         {

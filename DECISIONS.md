@@ -385,3 +385,120 @@ daher bezahlte Ligen ≥ 3 Plätze. Single Source in
    - `DiscoverView` mit Live-Suche, Wettbewerbs-Filter und Typ-Filter (Alle / Kostenlos / Mit Einsatz).
    - Intelligente Weiterleitung: Bestehende Mitglieder springen direkt in `/ligen/:id`
      (gekennzeichnet mit „Dabei"-Badge), Nicht-Mitglieder zur Join-Vorschau `/join/:code`.
+
+## Phase 7 — Hybrid-Wallet, Testnet-Betrieb, Admin (2026-12-03)
+
+Architektur im Detail: `docs/HYBRID-WALLET.md`. Mit Codex in drei Runden abgestimmt.
+
+1. **Guthaben off-chain, Ein- und Auszahlung on-chain.** Ein Double-Entry-Ledger in Postgres
+   (append-only, `ledger_post` als einziger Schreibweg, Idempotency-Key + Payload-Hash) hält
+   alle Guthaben. Buy-ins, Gewinne und Rückzahlungen sind dadurch sofort da, ohne Signatur und
+   ohne Gebühren. Begründung: Das ist die Nutzererfahrung, die Spieler von großen Plattformen
+   kennen. Das Anchor-Escrow bleibt als Legacy-Pfad (`custody = 'onchain'`), neue Ligen sind
+   per `onchain_leagues_enabled = false` abgeschaltet.
+2. **Eigener Test-Mint TUSDC statt Circle-Devnet-USDC.** Wir brauchen die Mint-Authority für
+   die 1-Mio.-Float der Treasury und für `pnpm testnet:fund` (Einzahlungstests mit beliebigen
+   Wallets). Das Test-Guthaben aus der App (Faucet) ist dagegen eine reine Ledger-Gutschrift
+   gegen das Konto `faucet`. Die Solvenzprüfung zählt es trotzdem voll als Verbindlichkeit,
+   denn es lässt sich auszahlen und geht dann aus der Float (Codex schlug Abziehen vor,
+   abgelehnt: das würde eine echte Lücke verdecken).
+3. **Eine Kontoidentität.** Die Supabase-User-ID ist das Konto. Google, Magic Link und SIWS
+   sind nur Anmeldewege. `wallet_address` ist nullable, unique und nach dem ersten Setzen
+   unveränderlich. Konten werden nicht automatisch zusammengeführt (`wallet_taken`).
+4. **Magic Link mit PKCE** über `/auth/callback`; der Zielpfad liegt in sessionStorage
+   (`prediq.auth.next`), damit Einladungslinks nach dem Login weiterführen. Mails sind deutsch
+   (`supabase/templates/`). Google ist vorbereitet, lokal aber aus (braucht Client-ID/Secret).
+5. **Ledger-Ligen haben einen Spieltag-Zeitraum** (`matchday_from`/`matchday_to`). Der
+   Ersteller zahlt seinen Einsatz beim Erstellen. Lock zum ersten Anpfiff im Zeitraum; hat die
+   Liga dann weniger Mitglieder als Gewinnränge, wird sie storniert und erstattet. Settlement
+   läuft in SQL hinter einem Frische-Gate: `scored_at` muss nach der letzten Ergebnisänderung
+   liegen, sonst würde mit alten Punkten ausgezahlt. Payout `floor(pool × bps / 10000)`, Rest an
+   Platz 1, identisch zu `computePayouts`.
+6. **Einzahlung:** eine abgeleitete Deposit-Adresse pro Nutzer (HMAC aus
+   `DEPOSIT_MASTER_SECRET`, nur der Pubkey liegt in der DB). Der Sweep wird **vor** dem Senden
+   gespeichert und erst nach `finalized` gutgeschrieben (Key `deposit:<sweep_sig>`).
+   Nur fürs Testnet vertretbar, Produktion braucht KMS/MPC.
+7. **Auszahlung als Zustandsautomat** `held → approved → signed → submitted → settled`
+   (plus `rejected`, `cancelled`, `failed` mit Pflicht-Rückbuchung). Bis 50 USDC automatisch
+   freigegeben, darüber entscheidet ein Admin. 500 USDC pro 24 Std. Raw-Tx wird gespeichert,
+   ein Neustart sendet dieselbe Transaktion erneut statt eine zweite zu bauen.
+8. **Gesperrte Konten** (`frozen_at`) können kein Test-Guthaben holen, keiner Liga beitreten,
+   keine erstellen und nicht auszahlen. Tipps in laufenden Ligen bleiben erhalten.
+9. **Admin-Zugang:** Tabelle `admin_users` (nur `service_role` schreibt, Bootstrap per
+   `pnpm testnet:setup --admin <email>`). Nicht-Admins bekommen auf `/admin` die 404-Seite, nicht
+   „kein Zugriff" — das Panel soll nicht auffindbar sein. Jede Admin-RPC prüft **als Erstes**
+   `assert_admin()`, noch vor Zeilen-Locks, und schreibt ins append-only `admin_audit_log`.
+   Ablehnen, Korrigieren, Sperren, Absagen und Config-Änderungen brauchen eine Begründung.
+10. **Simulierte Spiele** im Wettbewerb 9001 „Prediq Testliga" mit fiktiven Teams, Fixture-IDs
+    ab 9 000 000 000 (keine Kollision mit API-Football). Der Wettbewerb steht in der Auswahl
+    ganz oben. Admins können anpfeifen, Ergebnisse setzen und Spieltage beenden; ein kompletter
+    Liga-Zyklus dauert so wenige Minuten statt einer Woche.
+11. **Scheduler:** ein `pg_cron`-Job pro Domäne, Edge Functions per `pg_net` mit
+    `x-cron-secret`; Functions-URL und Secret liegen in Supabase Vault. Leases in `job_runs`
+    verhindern überlappende Läufe, `health` liefert 200/503 für Uptime-Monitore.
+12. **Bugfix ATA-Program-ID:** `_shared/custody.ts` hatte eine ungültige Associated-Token-
+    Program-ID, `health` und `deposit-scan` stürzten mit „Invalid public key input" ab. Die IDs
+    sind jetzt per Test gepinnt (`custody-constants.test.ts`).
+13. **Kein Fremd-Branding.** Prediq bleibt eigenständig, auch wenn das Projekt als Pitch an
+    eine Plattform geht. Der realistische Weg ist B2B: Prediq als Spiel-Anbieter am Wallet und
+    an der Lizenz eines Operators (Seamless-Wallet-API).
+14. **Codex-Review in zwei Runden** (read-only, jede Aussage gegen den Code geprüft):
+    - Behoben: Deposit-Betrag lief durch JS-`Number` (jetzt Dezimal-String), Deposit-Adresse
+      wurde ohne bestätigtes Token-Konto ausgegeben, Idempotency-Hash ohne Metadaten (jetzt mit
+      Metadaten, `user_id`, `league_id`; der Actor bleibt bewusst draußen), `get_user_stats`
+      lieferte fremde Statistiken, Solvenz-Check über JSON-Number (jetzt
+      `total_liabilities_units` als String).
+    - Abgelehnt: Faucet-Guthaben von der Solvenz abziehen (siehe Punkt 2).
+    - Eigener Fund: Die Ablauf-Prüfung fragte erst den Signatur-Status, dann die Blockhöhe.
+      Eine Transaktion, die genau dazwischen landet, wäre als abgelaufen storniert worden — bei
+      Auszahlungen doppelt bezahlt, bei Einzahlungen nie gutgeschrieben. Jetzt Höhe zuerst.
+15. **Ligen ohne gespieltes Spiel werden erstattet.** Sind alle Spiele im Zeitraum abgesagt,
+    storniert das Settlement die Liga und zahlt alle Einsätze zurück, statt den Pool nach 0
+    Punkten per Tie-Break (Anzahl Tipps) zu verteilen.
+16. **Geld-SQL ist getestet:** `supabase/tests/ledger.test.sql`, 67 pgTAP-Tests (`pnpm test:db`)
+    für Ledger-Regeln, Faucet, Ligen (Beitritt, Refund, Lock, Settlement inkl. Rundung,
+    Storno), Ein- und Auszahlungen und Admin-Gate. Ein Mutationstest hat bestätigt, dass die
+    Suite eine Regression im Idempotency-Hash erkennt. Offen: Worker-Pfade gegen ein
+    gemocktes RPC testen und die Suite in CI laufen lassen.
+17. **Browser-E2E-Lauf (2026-12-04), Funde behoben.** Drei Konten (zwei neue per
+    E-Mail-Link, ein Admin), echte Devnet-Ein- und -Auszahlungen, eine abgerechnete und eine
+    abgesagte Liga. Gefunden und behoben:
+    - „Meine Ligen“ las jede öffentliche Liga mit (RLS erlaubt das Lesen). Dadurch galt in
+      „Entdecken“ jede öffentliche Liga als schon beigetreten. Jetzt explizit Mitgliedschaft
+      oder Ersteller — in einer Abfrage: `league_members` ist zweimal eingebettet (`members`
+      vollständig, `me` auf den Nutzer gefiltert) plus `or(creator_id.eq.…,me.not.is.null)`.
+      Keine ID-Liste in der URL, die mit der Zahl der Ligen wächst (Codex-Fund).
+    - Spielstände und Liga-Status luden nie nach (Realtime gibt es nur für Punkte). Spiele
+      pollen jetzt alle 20 s, solange etwas angepfiffen ist, sonst kurz nach dem nächsten
+      Anpfiff; Ligen mit Einsatz pollen, solange sie offen sind oder laufen.
+    - Benachrichtigungen zeigten den rohen Status („ist jetzt settled“); Beitritte hießen
+      „Neues Mitglied“ statt „Spieler ab12“ wie in der Tabelle (Migration `…08_e2e_fixes`).
+    - Statistik: „Bester Rang“ ignoriert abgesagte Ligen, „Offene Tipps“ zählt nur Spiele im
+      Spieltag-Zeitraum der Liga.
+    - SIWS: `SITE_DOMAIN` darf eine Komma-Liste sein (lokal `localhost:5173,127.0.0.1:5173`),
+      weil Vite `localhost` anzeigt, die Doku aber `127.0.0.1` nutzt. Die URI muss weiter
+      genau den signierten Host nennen. Produktion: genau ein Host.
+    - Google-Button erscheint nur, wenn der Provider aktiv ist (`/auth/v1/settings`) —
+      sonst landete man auf einer rohen JSON-Fehlerseite. Schlägt die Abfrage fehl, gilt
+      „unbekannt“ (Button aus) und das Anmeldefenster fragt beim Öffnen erneut (Codex-Fund).
+    - Gäste auf einer Liga-Seite feuerten zwei 401-Abfragen und sahen „Liga nicht
+      gefunden“. Jetzt laufen die Abfragen erst nach der Anmeldung, Gäste sehen einen
+      Anmelde-Hinweis.
+    - Kleinkram: Spieltag-Kopfzeile ragte in die Seitenleiste, Karten sagten „Noch keine
+      Mitglieder“ trotz Mitgliedern, „1 Plätze“, abgelaufene Einladung hieß „Tippfehler?“
+      (Mitglieder werden jetzt zur Liga geleitet), Admin zeigte Rohwerte (`payout`,
+      `settled`, „email“ für Wallet-Konten, „1 Ligen“), und der Dialog verschwieg, dass der
+      Nutzer die Begründung einer Korrektur im Verlauf sieht.
+    - Profil hieß „Anonymer Tipper“, die Seitenleiste „Spieler ab12“ (jetzt überall
+      `displayName`); Gäste sahen „Alle Spiele getippt“; abgesagte Ligen zeigten „Platz 1“;
+      ein Auszahlungsfehler blieb stehen, nachdem Betrag oder Adresse geändert wurden.
+    - Kontowechsel im selben Tab (Wallet-Login ohne Neuladen) zeigte bis zu 30 s die
+      zwischengespeicherten Daten des vorherigen Kontos — Query-Keys enthalten keine
+      User-ID und niemand leerte den Cache (Codex-Fund, älter als dieser Lauf). Jetzt
+      `queryClient.resetQueries()` bei jedem Identitätswechsel der Sitzung
+      (`onAuthStateChange`), nicht des Profils: `signOut()` leert das Profil, solange das
+      alte Token noch gilt — ein Reset dort lud die Daten mit dem alten Token neu (im
+      Browser nachgewiesen und behoben). `enabled: false` als Literal wird jetzt respektiert.
+    - Bewusst nicht geändert (Codex-Einwand): „Offene Tipps“ zählt bei Ligen ohne
+      Spieltag-Zeitraum die ganze Saison — `leagues_range_order` erzwingt beide Grenzen
+      oder keine, und ohne Grenzen gilt die Liga die ganze Saison (wie die Tipp-Prüfung).

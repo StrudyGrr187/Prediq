@@ -24,7 +24,8 @@ const emit = defineEmits<{ 'update:modelValue': [value: number | null] }>()
 const groupName = useId()
 
 /**
- * Country → competitions. Deutschland leads (primary audience), europäische
+ * Country → competitions. The simulated Testumgebung leads (instant matchdays
+ * for test rounds), then Deutschland (primary audience); europäische
  * Wettbewerbe close the list, everything else is alphabetical in between.
  */
 const groups = computed(() => {
@@ -34,7 +35,8 @@ const groups = computed(() => {
     list.push(c)
     map.set(c.country, list)
   }
-  const weight = (country: string) => (country === 'Deutschland' ? 0 : country === 'Europa' ? 2 : 1)
+  const WEIGHTS: Record<string, number> = { Testumgebung: -1, Deutschland: 0, Europa: 2 }
+  const weight = (country: string) => WEIGHTS[country] ?? 1
   return [...map.entries()].sort(([a], [b]) => weight(a) - weight(b) || a.localeCompare(b, 'de'))
 })
 

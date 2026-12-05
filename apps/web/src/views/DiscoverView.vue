@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { avatarSeed } from '@/lib/format'
 import { computed, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useCompetitions, useDiscoverLeagues, useMyLeagues } from '@/composables/useLeagues'
@@ -41,7 +42,7 @@ const cards = computed(() =>
     isMember: myLeagueIds.value.has(l.id),
     isAdmin: !!auth.user && l.creator_id === auth.user.id,
     members: l.members.map((m) => ({
-      seed: m.user.wallet_address,
+      seed: avatarSeed(m.user),
       initial: m.user.username,
       label: null,
     })),

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { avatarSeed } from '@/lib/format'
 import { computed } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useMyLeagues } from '@/composables/useLeagues'
@@ -26,7 +27,7 @@ const cards = computed(() =>
     status: l.status,
     isAdmin: !!auth.user && l.creator_id === auth.user.id,
     members: l.members.map((m) => ({
-      seed: m.user.wallet_address,
+      seed: avatarSeed(m.user),
       initial: m.user.username,
       label: null,
     })),
@@ -55,7 +56,7 @@ const cards = computed(() =>
     <div v-if="!auth.isAuthenticated" class="mt-8">
       <EmptyState
         title="Melde dich an, um deine Ligen zu sehen"
-        description="Verbinde dein Wallet und leg mit einer kostenlosen Signatur los."
+        description="Mit Google, E-Mail oder Wallet — in wenigen Sekunden."
       >
         <template #action>
           <div class="min-w-52">

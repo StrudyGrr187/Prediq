@@ -43,18 +43,41 @@ describe('createLeagueInputSchema (paid)', () => {
     expect(parsed.max_members).toBe(50)
   })
 
-  it('accepts a valid paid buy-in with >=3 slots', () => {
+  const range = { matchday_from: 3, matchday_to: 5 }
+
+  it('accepts a valid paid buy-in with >=3 slots and a matchday range', () => {
     const parsed = createLeagueInputSchema.parse({
       ...base,
+      ...range,
       buy_in_lamports: 5_000_000,
       max_members: 10,
     })
     expect(parsed.buy_in_lamports).toBe(5_000_000)
+    expect(parsed.matchday_from).toBe(3)
+    expect(parsed.is_public).toBe(false)
+  })
+
+  it('rejects a paid league without a matchday range', () => {
+    expect(() =>
+      createLeagueInputSchema.parse({ ...base, buy_in_lamports: 5_000_000, max_members: 10 }),
+    ).toThrow()
+  })
+
+  it('rejects a half-open or inverted range', () => {
+    expect(() => createLeagueInputSchema.parse({ ...base, matchday_from: 3 })).toThrow()
+    expect(() =>
+      createLeagueInputSchema.parse({ ...base, matchday_from: 5, matchday_to: 3 }),
+    ).toThrow()
+  })
+
+  it('allows a free league with an optional range', () => {
+    const parsed = createLeagueInputSchema.parse({ ...base, ...range })
+    expect(parsed.matchday_to).toBe(5)
   })
 
   it('rejects a paid buy-in below the min', () => {
     expect(() =>
-      createLeagueInputSchema.parse({ ...base, buy_in_lamports: 1000, max_members: 10 }),
+      createLeagueInputSchema.parse({ ...base, ...range, buy_in_lamports: 1000, max_members: 10 }),
     ).toThrow()
   })
 
@@ -62,6 +85,7 @@ describe('createLeagueInputSchema (paid)', () => {
     expect(() =>
       createLeagueInputSchema.parse({
         ...base,
+        ...range,
         buy_in_lamports: MAX_BUY_IN_BASE_UNITS + 1,
         max_members: 10,
       }),
@@ -70,7 +94,12 @@ describe('createLeagueInputSchema (paid)', () => {
 
   it('rejects a paid league with fewer slots than payout tiers', () => {
     expect(() =>
-      createLeagueInputSchema.parse({ ...base, buy_in_lamports: 5_000_000, max_members: 2 }),
+      createLeagueInputSchema.parse({
+        ...base,
+        ...range,
+        buy_in_lamports: 5_000_000,
+        max_members: 2,
+      }),
     ).toThrow()
   })
 

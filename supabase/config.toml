@@ -156,11 +156,11 @@ max_indexes = 5
 enabled = true
 # The base URL of your website. Used as an allow-list for redirects and for constructing URLs used
 # in emails.
-site_url = "http://127.0.0.1:3000"
+site_url = "http://localhost:5173"
 # The public URL that Auth serves on. Defaults to the API external URL with `/auth/v1` appended.
 # external_url = ""
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
-additional_redirect_urls = ["https://127.0.0.1:3000"]
+additional_redirect_urls = ["http://localhost:5173", "http://localhost:5173/auth/callback", "http://127.0.0.1:5173/auth/callback"]
 # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
 jwt_expiry = 3600
 # JWT issuer URL. If not set, defaults to auth.external_url.
@@ -242,6 +242,15 @@ otp_expiry = 3600
 # pass = "env(SENDGRID_API_KEY)"
 # admin_email = "admin@email.com"
 # sender_name = "Admin"
+
+# German sign-in mails (magic link for returning users, confirmation for new ones).
+[auth.email.template.magic_link]
+subject = "Dein Anmelde-Link für Prediq"
+content_path = "./supabase/templates/magic_link.html"
+
+[auth.email.template.confirmation]
+subject = "Willkommen bei Prediq — bestätige dein Konto"
+content_path = "./supabase/templates/confirmation.html"
 
 # Uncomment to customize email template
 # [auth.email.template.invite]
@@ -334,6 +343,19 @@ skip_nonce_check = false
 # If enabled, it will allow the user to successfully authenticate when the provider does not return an email address.
 email_optional = false
 
+# Phase 7: Google sign-in. Create an OAuth client (Web) in Google Cloud with the
+# redirect URI http://127.0.0.1:54321/auth/v1/callback, put both values in the
+# shell env (or supabase/.env) and set enabled = true. Hosted projects configure
+# this in the dashboard (Authentication → Providers → Google).
+[auth.external.google]
+enabled = false
+client_id = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"
+redirect_uri = ""
+url = ""
+skip_nonce_check = true
+email_optional = false
+
 # Allow Solana wallet holders to sign in to your project via the Sign in with Solana (SIWS, EIP-4361) standard.
 # You can configure "web3" rate limit in the [auth.rate_limit] section and set up [auth.captcha] if self-hosting.
 [auth.web3.solana]
@@ -412,3 +434,21 @@ enabled = true
 # declarative_schema_path = "./database"
 # JSON string passed through to pg-delta SQL formatting.
 # format_options = "{\"keywordCase\":\"upper\",\"indent\":2,\"maxWidth\":80,\"commaStyle\":\"trailing\"}"
+
+# Phase 7: functions called by pg_cron / uptime monitors carry no user JWT. They
+# authenticate themselves (x-cron-secret, timing-safe) — the gateway must let
+# them through. User-facing functions keep gateway JWT verification.
+[functions.score-leagues]
+verify_jwt = false
+
+[functions.sync-fixtures]
+verify_jwt = false
+
+[functions.deposit-scan]
+verify_jwt = false
+
+[functions.process-withdrawals]
+verify_jwt = false
+
+[functions.health]
+verify_jwt = false

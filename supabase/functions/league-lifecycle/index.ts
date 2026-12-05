@@ -10,7 +10,7 @@
 // league is already in the target state on-chain (a prior tx confirmed but the
 // DB write was lost), the tx is skipped and only the DB is caught up — no
 // re-send loop. The chain is the source of truth; the DB status only trails it.
-import { createClient } from 'npm:@supabase/supabase-js@2'
+import { Buffer } from 'node:buffer'
 import { z } from 'npm:zod@4'
 import { Transaction, TransactionInstruction } from 'npm:@solana/web3.js@1'
 import { corsHeaders, json } from '../_shared/cors.ts'
@@ -90,16 +90,11 @@ Deno.serve(async (req) => {
       ? onChainState === 'open'
       : onChainState === 'open' || onChainState === 'locked'
 
-  const userClient = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_ANON_KEY')!,
-    { global: { headers: { Authorization: authHeader! } }, auth: { persistSession: false } },
-  )
-
   async function catchUpDb(tx: string): Promise<{ ok: boolean; code?: string }> {
     if (league!.status === targetDb) return { ok: true }
-    const { error } = await userClient.rpc('update_paid_league_state', {
+    const { error } = await ctx!.admin.rpc('update_paid_league_state', {
       p_league_id: league_id,
+      p_actor: ctx!.user.id,
       p_status: targetDb,
       p_tx: tx,
     })
@@ -137,9 +132,10 @@ Deno.serve(async (req) => {
     return json({ error: `${action}_failed` }, 502)
   }
 
-  // 5. DB follows the chain (creator JWT → update_paid_league_state guards apply).
-  const { error: dbErr } = await userClient.rpc('update_paid_league_state', {
+  // 5. DB follows the chain (service RPC re-checks that the caller is the creator).
+  const { error: dbErr } = await ctx.admin.rpc('update_paid_league_state', {
     p_league_id: league_id,
+    p_actor: ctx!.user.id,
     p_status: targetDb,
     p_tx: sig,
   })

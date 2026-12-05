@@ -51,6 +51,19 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return true
 }
 
+function decodeBase64(value: string): Uint8Array {
+  const binary = atob(value)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return bytes
+}
+
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
@@ -82,7 +95,7 @@ Deno.serve(async (req) => {
   // 2. Deserialize the client tx.
   let transaction: Transaction
   try {
-    transaction = Transaction.from(Buffer.from(txB64, 'base64'))
+    transaction = Transaction.from(decodeBase64(txB64))
   } catch {
     return json({ error: 'undecodable_tx' }, 400)
   }
@@ -152,9 +165,8 @@ Deno.serve(async (req) => {
     return json({ error: 'internal error' }, 500)
   }
 
-  const serialized = transaction
-    .serialize({ requireAllSignatures: false, verifySignatures: false })
-    .toString('base64')
+  const serialized = transaction.serialize({ requireAllSignatures: false, verifySignatures: false })
+  const serializedB64 = encodeBase64(serialized)
 
-  return json({ tx: serialized })
+  return json({ tx: serializedB64 })
 })

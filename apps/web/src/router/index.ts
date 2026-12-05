@@ -1,7 +1,18 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    title?: string
+    layout?: 'bare'
+    /** Only admins see the page; everyone else gets the 404 (no hint it exists). */
+    requiresAdmin?: boolean
+  }
+}
 
 export const router = createRouter({
   history: createWebHistory(),
+  scrollBehavior: (_to, _from, saved) => saved ?? { top: 0 },
   routes: [
     {
       path: '/',
@@ -40,12 +51,49 @@ export const router = createRouter({
       meta: { title: 'Entdecken' },
     },
     {
+      path: '/kasse',
+      name: 'wallet',
+      component: () => import('@/views/WalletView.vue'),
+      meta: { title: 'Kasse' },
+    },
+    {
       path: '/profil',
       name: 'profile',
       component: () => import('@/views/ProfileView.vue'),
       meta: { title: 'Profil' },
     },
+    {
+      path: '/admin',
+      name: 'admin',
+      component: () => import('@/views/AdminView.vue'),
+      meta: { title: 'Admin', requiresAdmin: true },
+    },
+    {
+      path: '/auth/callback',
+      name: 'auth-callback',
+      component: () => import('@/views/AuthCallbackView.vue'),
+      meta: { title: 'Anmeldung', layout: 'bare' },
+    },
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'not-found',
+      component: () => import('@/views/NotFoundView.vue'),
+      meta: { title: 'Nicht gefunden' },
+    },
   ],
+})
+
+router.beforeEach(async (to) => {
+  if (!to.meta.requiresAdmin) return true
+  const auth = useAuthStore()
+  await auth.init()
+  if (auth.isAdmin) return true
+  // Server-side every admin RPC re-checks the role; this only hides the page.
+  return {
+    name: 'not-found',
+    params: { pathMatch: to.path.slice(1).split('/') },
+    replace: true,
+  }
 })
 
 router.afterEach((to) => {

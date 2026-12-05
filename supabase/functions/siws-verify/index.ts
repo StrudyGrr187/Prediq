@@ -1,29 +1,16 @@
 // POST { fields: SiwsFields, signature: base58 } -> { session, user }
 //
-// 1. Validates the fields, consumes the single-use nonce
-// 2. Rebuilds the canonical SIWS message server-side (never trusts a client string)
-// 3. Verifies the ed25519 signature against the wallet address
-// 4. Gets/creates the Supabase auth user + public.users profile
-// 5. Mints a session via admin magiclink + verifyOtp and returns it
-import { createClient } from 'npm:@supabase/supabase-js@2'
-import { z } from 'npm:zod@4'
-import { ed25519 } from 'npm:@noble/curves@1/ed25519'
-import bs58 from 'npm:bs58@6'
+// Sign in with a Solana wallet:
+// 1. Strict SIWS check (domain, URI, chain, age, signature, login nonce)
+// 2. Find the account that owns this wallet — whichever way it was created
+//    (an earlier SIWS login, or a Google/e-mail account that linked it)
+// 3. Otherwise create a wallet account. The wallet goes into app_metadata
+//    (server-controlled); the profile trigger reads it from there only.
+// 4. Mint a session via admin magiclink + verifyOtp and return it
 import { corsHeaders, json } from '../_shared/cors.ts'
-import { buildSiwsMessage, SIWS_MAX_AGE_MS } from '../_shared/siws.ts'
-
-const requestSchema = z.object({
-  fields: z.object({
-    domain: z.string().min(1).max(100),
-    address: z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/),
-    statement: z.string().min(1).max(200),
-    uri: z.url(),
-    nonce: z.string().min(16).max(128),
-    issuedAt: z.iso.datetime(),
-    chainId: z.enum(['solana:devnet', 'solana:mainnet']),
-  }),
-  signature: z.string().min(64).max(128),
-})
+import { checkSiws, siwsRequestSchema } from '../_shared/siws-check.ts'
+import { serviceClient } from '../_shared/user-auth.ts'
+import { createClient } from 'npm:@supabase/supabase-js@2'
 
 /** Deterministic internal email for a wallet — never shown in the UI. */
 async function walletEmail(address: string): Promise<string> {
@@ -36,87 +23,67 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405)
 
-  const parsed = requestSchema.safeParse(await req.json().catch(() => null))
+  const parsed = siwsRequestSchema.safeParse(await req.json().catch(() => null))
   if (!parsed.success) return json({ error: 'invalid request' }, 400)
-  const { fields, signature } = parsed.data
+  const address = parsed.data.fields.address
 
-  const expectedDomain = Deno.env.get('SITE_DOMAIN')
-  if (expectedDomain && fields.domain !== expectedDomain) {
-    return json({ error: 'domain mismatch' }, 401)
-  }
-  if (Math.abs(Date.now() - Date.parse(fields.issuedAt)) > SIWS_MAX_AGE_MS) {
-    return json({ error: 'message expired' }, 401)
-  }
+  const admin = serviceClient()
+  const check = await checkSiws(admin, parsed.data, null)
+  if (!check.ok) return json({ error: check.error }, check.status)
 
-  const admin = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-    { auth: { autoRefreshToken: false, persistSession: false } },
-  )
-
-  // Consume the nonce: must exist, match the wallet, be unused and unexpired.
-  const { data: nonceRow } = await admin
-    .from('auth_nonces')
-    .update({ used_at: new Date().toISOString() })
-    .eq('nonce', fields.nonce)
-    .eq('wallet_address', fields.address)
-    .is('used_at', null)
-    .gt('expires_at', new Date().toISOString())
-    .select()
-    .maybeSingle()
-  if (!nonceRow) return json({ error: 'invalid or expired nonce' }, 401)
-
-  // Verify ed25519 signature over the canonical message.
-  let valid = false
-  try {
-    valid = ed25519.verify(
-      bs58.decode(signature),
-      new TextEncoder().encode(buildSiwsMessage(fields)),
-      bs58.decode(fields.address),
-    )
-  } catch (_e) {
-    valid = false
-  }
-  if (!valid) return json({ error: 'invalid signature' }, 401)
-
-  // Get or create the auth user.
-  const email = await walletEmail(fields.address)
-  let userId: string | null = null
-  const created = await admin.auth.admin.createUser({
-    email,
-    email_confirm: true,
-    user_metadata: { wallet_address: fields.address },
-  })
-  if (created.data.user) {
-    userId = created.data.user.id
-  } else {
-    const { data: existing } = await admin
-      .from('users')
-      .select('id')
-      .eq('wallet_address', fields.address)
-      .maybeSingle()
-    userId = existing?.id ?? null
-  }
-  if (!userId) {
-    console.error('user lookup failed', created.error)
-    return json({ error: 'internal error' }, 500)
-  }
-
-  const { error: profileError } = await admin
+  // 2. Existing owner of the wallet?
+  const { data: owner } = await admin
     .from('users')
-    .upsert({ id: userId, wallet_address: fields.address }, { onConflict: 'id' })
-  if (profileError) {
-    console.error('profile upsert failed', profileError)
-    return json({ error: 'internal error' }, 500)
+    .select('id')
+    .eq('wallet_address', address)
+    .maybeSingle()
+  let userId = owner?.id ?? null
+
+  // 3. New wallet account.
+  if (!userId) {
+    const created = await admin.auth.admin.createUser({
+      email: await walletEmail(address),
+      email_confirm: true,
+      app_metadata: { provider: 'siws', providers: ['siws'], wallet_address: address },
+    })
+    userId = created.data.user?.id ?? null
+    if (!userId) {
+      // Lost a race against a parallel login for the same wallet.
+      const { data: again } = await admin
+        .from('users')
+        .select('id')
+        .eq('wallet_address', address)
+        .maybeSingle()
+      userId = again?.id ?? null
+    }
+    if (!userId) {
+      console.error('wallet account creation failed', created.error?.message)
+      return json({ error: 'internal error' }, 500)
+    }
+    // Belt and braces: the trigger set the wallet; link_wallet is a no-op then.
+    const { error: linkErr } = await admin.rpc('link_wallet', {
+      p_user_id: userId,
+      p_address: address,
+    })
+    if (linkErr) {
+      console.error('wallet bind failed', linkErr.message)
+      return json({ error: 'internal error' }, 500)
+    }
   }
 
-  // Mint a session: admin magiclink -> verify the hashed token server-side.
+  // 4. Session for that account (its auth e-mail may be a Google address).
+  const { data: authUser, error: getErr } = await admin.auth.admin.getUserById(userId)
+  const email = authUser?.user?.email
+  if (getErr || !email) {
+    console.error('auth user lookup failed', getErr?.message)
+    return json({ error: 'internal error' }, 500)
+  }
   const { data: linkData, error: linkError } = await admin.auth.admin.generateLink({
     type: 'magiclink',
     email,
   })
   if (linkError || !linkData) {
-    console.error('generateLink failed', linkError)
+    console.error('generateLink failed', linkError?.message)
     return json({ error: 'internal error' }, 500)
   }
 
@@ -128,7 +95,7 @@ Deno.serve(async (req) => {
     token_hash: linkData.properties.hashed_token,
   })
   if (otpError || !sessionData.session) {
-    console.error('verifyOtp failed', otpError)
+    console.error('verifyOtp failed', otpError?.message)
     return json({ error: 'internal error' }, 500)
   }
 
@@ -137,6 +104,6 @@ Deno.serve(async (req) => {
       access_token: sessionData.session.access_token,
       refresh_token: sessionData.session.refresh_token,
     },
-    user: { id: userId, wallet_address: fields.address },
+    user: { id: userId, wallet_address: address },
   })
 })

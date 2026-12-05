@@ -8,6 +8,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { z } from 'npm:zod@4'
 import { corsHeaders, json } from '../_shared/cors.ts'
+import { runJob } from '../_shared/jobs.ts'
 import { secretMatches } from '../_shared/secret.ts'
 import {
   aggregateUserScore,
@@ -38,12 +39,14 @@ interface LeagueRow {
   competition_id: number
   season: string
   scoring_ruleset: ScoringWeights
+  matchday_from: number | null
+  matchday_to: number | null
 }
 
 async function activeLeagues(db: Db, leagueId?: string): Promise<LeagueRow[]> {
   let query = db
     .from('leagues')
-    .select('id, competition_id, season, scoring_ruleset')
+    .select('id, competition_id, season, scoring_ruleset, matchday_from, matchday_to')
     .not('competition_id', 'is', null)
     .not('season', 'is', null)
     .in('status', ['open', 'live'])
@@ -51,25 +54,48 @@ async function activeLeagues(db: Db, leagueId?: string): Promise<LeagueRow[]> {
 
   const { data, error } = await query
   if (error) throw error
-  return (data ?? [])
-    .filter((l) => l.competition_id !== null && l.season !== null)
-    .map((l) => ({
+  const rows: LeagueRow[] = []
+  for (const l of data ?? []) {
+    if (l.competition_id === null || l.season === null) continue
+    // Parse per league: one malformed ruleset must never abort the run for
+    // every other league (it only skips its own league, logged for the admin).
+    const weights = weightsSchema.safeParse(l.scoring_ruleset)
+    if (!weights.success) {
+      console.error('invalid scoring_ruleset, league skipped', l.id)
+      continue
+    }
+    rows.push({
       id: l.id,
       competition_id: l.competition_id as number,
       season: String(l.season),
-      scoring_ruleset: weightsSchema.parse(l.scoring_ruleset),
-    }))
+      scoring_ruleset: weights.data,
+      matchday_from: typeof l.matchday_from === 'number' ? l.matchday_from : null,
+      matchday_to: typeof l.matchday_to === 'number' ? l.matchday_to : null,
+    })
+  }
+  return rows
 }
 
 async function scoreLeague(db: Db, league: LeagueRow): Promise<{ changed: number }> {
+  // Settlement freshness: scored_at is the START of this run. A result written
+  // after this instant makes the scores stale again (settle_league_ledger).
+  const startedAt = new Date().toISOString()
+
   // 1. Finished fixtures only — live scores are display-only, never graded.
-  const { data: fixtures, error: fErr } = await db
+  //    A league with a matchday range only counts fixtures inside it.
+  let fixturesQuery = db
     .from('fixtures')
     .select('external_id, result')
     .eq('competition_id', league.competition_id)
     .eq('season', league.season)
     .eq('status', 'finished')
     .not('result', 'is', null)
+  if (league.matchday_from !== null && league.matchday_to !== null) {
+    fixturesQuery = fixturesQuery
+      .gte('matchday', league.matchday_from)
+      .lte('matchday', league.matchday_to)
+  }
+  const { data: fixtures, error: fErr } = await fixturesQuery
   if (fErr) throw fErr
 
   const results = new Map<number, MatchScore>()
@@ -160,10 +186,15 @@ async function scoreLeague(db: Db, league: LeagueRow): Promise<{ changed: number
 
     const { error } = await db.from('scores').upsert(rows, { onConflict: 'league_id,user_id' })
     if (error) throw error
-    return { changed: rows.length }
   }
 
-  return { changed: 0 }
+  const { error: stampErr } = await db
+    .from('leagues')
+    .update({ scored_at: startedAt })
+    .eq('id', league.id)
+  if (stampErr) throw stampErr
+
+  return { changed: hasChanges ? ranked.length : 0 }
 }
 
 Deno.serve(async (req) => {
@@ -179,19 +210,36 @@ Deno.serve(async (req) => {
   if (!parsed.success) return json({ error: 'invalid request' }, 400)
 
   const db = admin()
-  const leagues = await activeLeagues(db, parsed.data.league_id)
-  const results: Array<{ league_id: string; changed?: number; error?: string }> = []
-
-  for (const league of leagues) {
-    try {
-      const { changed } = await scoreLeague(db, league)
-      results.push({ league_id: league.id, changed })
-    } catch (e) {
-      const message = e instanceof Error ? e.message : 'unknown'
-      console.error('scoring failed', league.id, message)
-      results.push({ league_id: league.id, error: message })
+  const run = async () => {
+    const leagues = await activeLeagues(db, parsed.data.league_id)
+    const results: Array<{ league_id: string; changed?: number; error?: string }> = []
+    for (const league of leagues) {
+      try {
+        const { changed } = await scoreLeague(db, league)
+        results.push({ league_id: league.id, changed })
+      } catch (e) {
+        const message = e instanceof Error ? e.message : 'unknown'
+        console.error('scoring failed', league.id, message)
+        results.push({ league_id: league.id, error: message })
+      }
     }
+    return results
   }
 
-  return json({ scored: results })
+  try {
+    // A full run is a scheduled job (lease + job_runs); a single league is not.
+    if (parsed.data.league_id) return json({ scored: await run() })
+    const result = await runJob(db, 'score-leagues', 110, async () => {
+      const scored = await run()
+      return {
+        leagues: scored.length,
+        changed: scored.filter((r) => (r.changed ?? 0) > 0).length,
+        errors: scored.filter((r) => r.error).length,
+      }
+    })
+    return json(result)
+  } catch (e) {
+    console.error('score-leagues failed', e instanceof Error ? e.message : 'unknown')
+    return json({ error: 'internal error' }, 500)
+  }
 })

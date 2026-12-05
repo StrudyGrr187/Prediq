@@ -15,6 +15,7 @@ import {
 } from '@/lib/pool'
 import { confirmLeagueCreated, leagueLifecycle, recordClaim, verifyPaidJoin } from '@/lib/leagues'
 import { useAuthStore } from '@/stores/auth'
+import { useWalletStore } from '@/stores/wallet'
 import { leagueKeys } from './useLeagues'
 
 export const poolKeys = {
@@ -31,7 +32,7 @@ export function usePoolInfo(
   return useQuery({
     queryKey: computed(() => poolKeys.info(toValue(leagueId))),
     queryFn: () => readPoolInfo(toValue(leagueId)),
-    enabled: computed(() => (options.enabled ? toValue(options.enabled) : true)),
+    enabled: computed(() => toValue(options.enabled ?? true)),
     // Keep the pool total fresh while joins can still happen.
     refetchInterval: (query) => (query.state.data?.state === 'open' ? 20_000 : false),
   })
@@ -45,10 +46,8 @@ export function useMemberClaim(
   const auth = useAuthStore()
   return useQuery({
     queryKey: computed(() => poolKeys.member(toValue(leagueId), auth.user?.wallet_address ?? '')),
-    queryFn: () => readMemberClaim(toValue(leagueId), auth.user!.wallet_address),
-    enabled: computed(
-      () => !!auth.user?.wallet_address && (options.enabled ? toValue(options.enabled) : true),
-    ),
+    queryFn: () => readMemberClaim(toValue(leagueId), auth.user?.wallet_address ?? ''),
+    enabled: computed(() => !!auth.user?.wallet_address && toValue(options.enabled ?? true)),
   })
 }
 
@@ -57,10 +56,8 @@ export function useUsdcBalance(options: { enabled?: MaybeRefOrGetter<boolean> } 
   const auth = useAuthStore()
   return useQuery({
     queryKey: computed(() => poolKeys.balance(auth.user?.wallet_address ?? '')),
-    queryFn: () => readUsdcBalance(auth.user!.wallet_address),
-    enabled: computed(
-      () => !!auth.user?.wallet_address && (options.enabled ? toValue(options.enabled) : true),
-    ),
+    queryFn: () => readUsdcBalance(auth.user?.wallet_address ?? ''),
+    enabled: computed(() => !!auth.user?.wallet_address && toValue(options.enabled ?? true)),
     staleTime: 10_000,
   })
 }
@@ -75,6 +72,7 @@ export type JoinPhase = 'idle' | 'signing' | 'confirming' | 'success' | 'error'
 export function usePaidJoin(leagueId: MaybeRefOrGetter<string>) {
   const qc = useQueryClient()
   const auth = useAuthStore()
+  const wallet = useWalletStore()
   const phase = ref<JoinPhase>('idle')
   const errorCode = ref<PoolTxCode | null>(null)
 
@@ -83,6 +81,19 @@ export function usePaidJoin(leagueId: MaybeRefOrGetter<string>) {
     errorCode.value = null
     phase.value = 'signing'
     try {
+      if (!wallet.publicKey) {
+        throw new Error('no_wallet')
+      }
+      if (wallet.publicKey !== auth.user?.wallet_address) {
+        // Phantom can switch accounts while the Supabase SIWS session still
+        // belongs to the previous account. Re-authenticate the active wallet
+        // before building a paid transaction, instead of signing for the wrong
+        // user or surfacing an opaque simulation failure.
+        await auth.signInWithWallet()
+      }
+      if (wallet.publicKey !== auth.user?.wallet_address) {
+        throw new Error('wallet_mismatch')
+      }
       const sig = await joinPaidLeague(id, () => {
         phase.value = 'confirming'
       })

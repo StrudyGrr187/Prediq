@@ -8,7 +8,6 @@
 // the caller and carries exactly the league's buy-in. Only then does it call
 // confirm_paid_join with the caller's own JWT (auth.uid() intact), so the RPC's
 // FOR-UPDATE member-limit guard + format regex remain a cheap second fence.
-import { createClient } from 'npm:@supabase/supabase-js@2'
 import { z } from 'npm:zod@4'
 import { PublicKey } from 'npm:@solana/web3.js@1'
 import { corsHeaders, json } from '../_shared/cors.ts'
@@ -73,15 +72,11 @@ Deno.serve(async (req) => {
   })()
   if (gate) return gate
 
-  // 3. On-chain proof holds — record the membership under the caller's own JWT so
-  //    confirm_paid_join sees auth.uid() and keeps its member-limit / idempotency guards.
-  const userClient = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_ANON_KEY')!,
-    { global: { headers: { Authorization: authHeader! } }, auth: { persistSession: false } },
-  )
-  const { error: rpcErr } = await userClient.rpc('confirm_paid_join', {
+  // 3. On-chain proof holds — record the membership via the service-only RPC
+  //    (clients can no longer call it). It keeps the member-limit/idempotency guards.
+  const { error: rpcErr } = await ctx.admin.rpc('record_verified_paid_join', {
     p_league_id: league_id,
+    p_user_id: ctx.user.id,
     p_tx_signature: tx_signature,
   })
   if (rpcErr) {

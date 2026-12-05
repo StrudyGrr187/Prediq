@@ -43,7 +43,13 @@ export const useWalletStore = defineStore('wallet', () => {
 
   const connected = computed(() => publicKey.value !== null)
 
+  // Listeners are registered once per adapter (API-05: re-binding on every
+  // connect stacked duplicate handlers).
+  const bound = new WeakSet<Adapter>()
+
   function bind(adapter: Adapter) {
+    if (bound.has(adapter)) return
+    bound.add(adapter)
     adapter.on('connect', (key) => {
       publicKey.value = key.toBase58()
     })

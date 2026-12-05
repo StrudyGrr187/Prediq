@@ -20,9 +20,12 @@ const props = defineProps<{
   currentUserId: string | null
   myScore: { rank: number | null; points: number } | null
   isAdmin: boolean
+  /** Ledger leagues cover a fixed range; tips outside it are rejected server-side. */
+  matchdayFrom?: number | null
+  matchdayTo?: number | null
 }>()
 
-const emit = defineEmits<{ bind: [] }>()
+const emit = defineEmits<{ bind: []; retrySync: [] }>()
 
 const reduced = useReducedMotion()
 
@@ -36,7 +39,17 @@ const binding = useLeagueBindingStatus(() => props.leagueId, { enabled: () => bo
 // the binding query — the fixtures query below derives its poll interval from
 // this, so it must not reference fixturesQuery (circular otherwise).
 const syncPending = computed(
-  () => binding.data.value?.bound === true && binding.data.value.schedule_synced_at === null,
+  () =>
+    binding.data.value?.bound === true &&
+    binding.data.value.schedule_synced_at === null &&
+    !binding.data.value.has_error,
+)
+
+const syncFailed = computed(
+  () =>
+    binding.data.value?.bound === true &&
+    binding.data.value.schedule_synced_at === null &&
+    binding.data.value.has_error,
 )
 
 const fixturesQuery = useFixtures(
@@ -50,7 +63,16 @@ const predictionsQuery = usePredictions(() => props.leagueId)
 // the cards' own lock/reveal — not only after the next refetch.
 const now = useNow()
 
-const fixtures = computed<Fixture[]>(() => fixturesQuery.data.value ?? [])
+function inLeagueRange(matchday: number | null): boolean {
+  const from = props.matchdayFrom ?? null
+  const to = props.matchdayTo ?? null
+  if (from === null || to === null) return true
+  return matchday !== null && matchday >= from && matchday <= to
+}
+
+const fixtures = computed<Fixture[]>(() =>
+  (fixturesQuery.data.value ?? []).filter((f) => inLeagueRange(f.matchday)),
+)
 
 // Bound, sync pending, and nothing has arrived — show the "spielplan wird
 // geladen" waiting state instead of the static empty state.
@@ -128,6 +150,12 @@ const tippedCount = computed(
     currentFixtures.value.filter((f) => predictionsByFixture.value.get(f.external_id)?.mine).length,
 )
 const nextDeadline = computed(() => openFixtures.value[0]?.kickoff_at ?? null)
+/** Nothing left to tip: is the matchday still being played or over? */
+const isMatchdayOver = computed(
+  () =>
+    currentFixtures.value.length > 0 &&
+    currentFixtures.value.every((f) => f.status !== 'scheduled' && f.status !== 'live'),
+)
 
 function forFixture(id: number) {
   return predictionsByFixture.value.get(id) ?? { mine: null, others: [] }
@@ -156,6 +184,16 @@ function forFixture(id: number) {
       class="glass h-40 animate-pulse rounded-(--radius-card)"
       aria-hidden="true"
     />
+  </div>
+
+  <div v-else-if="fixturesQuery.isError.value" class="glass rounded-(--radius-card) p-5">
+    <h2 class="font-(family-name:--font-display) text-base font-semibold">
+      Spielplan konnte nicht geladen werden
+    </h2>
+    <p class="mt-1 text-sm text-(--color-ink-dim)">
+      Die Spieldaten konnten nicht gelesen werden. Bitte versuche es erneut.
+    </p>
+    <Btn variant="secondary" class="mt-4" @click="fixturesQuery.refetch()"> Erneut laden </Btn>
   </div>
 
   <!-- Waiting: bound, schedule still syncing, no fixtures yet. -->
@@ -194,6 +232,30 @@ function forFixture(id: number) {
     </div>
   </div>
 
+  <div v-else-if="syncFailed" class="glass flex flex-col gap-4 rounded-(--radius-card) p-5">
+    <CompetitionBadge
+      v-if="competition"
+      :name="competition.name"
+      :logo-url="competition.logo_url"
+      :season-label="competition.season_label"
+      :plate-size="36"
+    />
+    <div>
+      <h2 class="font-(family-name:--font-display) text-base font-semibold">
+        Spielplan konnte nicht geladen werden
+      </h2>
+      <p class="mt-1 text-sm text-(--color-ink-dim)">
+        Die Spieldaten kamen gerade nicht an. Versuch es in ein paar Minuten noch einmal.
+      </p>
+    </div>
+    <Btn v-if="isAdmin" variant="secondary" class="self-start" @click="emit('retrySync')">
+      Erneut versuchen
+    </Btn>
+    <p v-else class="text-xs text-(--color-ink-faint)">
+      Bitte den Liga-Admin, den Spielplan-Sync erneut zu starten.
+    </p>
+  </div>
+
   <EmptyState
     v-else-if="fixtures.length === 0"
     title="Noch keine Spiele"
@@ -202,7 +264,7 @@ function forFixture(id: number) {
 
   <div v-else class="grid gap-6 md:grid-cols-[1fr_260px]">
     <!-- Main column: match card stack -->
-    <div class="min-w-0 md:order-first">
+    <div class="mx-auto flex w-full max-w-[640px] min-w-0 flex-col gap-3 md:order-first">
       <MatchdayHeader
         :matchday="selected ?? null"
         :can-prev="canPrev"
@@ -210,19 +272,18 @@ function forFixture(id: number) {
         :open-count="openCount"
         :total-count="currentFixtures.length"
         :next-deadline="nextDeadline"
+        :is-over="isMatchdayOver"
         @prev="step(-1)"
         @next="step(1)"
       />
-      <div class="mx-auto flex max-w-[640px] flex-col gap-3">
-        <MatchCard
-          v-for="fixture in currentFixtures"
-          :key="fixture.external_id"
-          :fixture="fixture"
-          :league-id="leagueId"
-          :my-prediction="forFixture(fixture.external_id).mine"
-          :others="forFixture(fixture.external_id).others"
-        />
-      </div>
+      <MatchCard
+        v-for="fixture in currentFixtures"
+        :key="fixture.external_id"
+        :fixture="fixture"
+        :league-id="leagueId"
+        :my-prediction="forFixture(fixture.external_id).mine"
+        :others="forFixture(fixture.external_id).others"
+      />
     </div>
 
     <!-- Sidebar -->

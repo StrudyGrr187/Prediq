@@ -124,6 +124,10 @@ export const createLeagueInputSchema = z
     scoring_ruleset: scoringRulesetSchema,
     // 0 = free. Paid must sit within the USDC bounds (checked below).
     buy_in_lamports: z.number().int().min(0).default(0),
+    // Phase 7: matchday range (required for paid leagues) + discoverability.
+    matchday_from: z.number().int().min(1).nullable().default(null),
+    matchday_to: z.number().int().min(1).nullable().default(null),
+    is_public: z.boolean().default(false),
   })
   .refine(
     (v) =>
@@ -134,6 +138,18 @@ export const createLeagueInputSchema = z
   .refine((v) => v.buy_in_lamports === 0 || v.max_members >= 3, {
     path: ['max_members'],
     message: 'Bezahlte Ligen brauchen mindestens 3 Plätze.',
+  })
+  .refine((v) => (v.matchday_from === null) === (v.matchday_to === null), {
+    path: ['matchday_to'],
+    message: 'Bitte Start- und End-Spieltag wählen.',
+  })
+  .refine(
+    (v) => v.matchday_from === null || v.matchday_to === null || v.matchday_to >= v.matchday_from,
+    { path: ['matchday_to'], message: 'Der letzte Spieltag liegt vor dem ersten.' },
+  )
+  .refine((v) => v.buy_in_lamports === 0 || v.matchday_from !== null, {
+    path: ['matchday_from'],
+    message: 'Ligen mit Einsatz brauchen einen Zeitraum.',
   })
 
 export type CreateLeagueInput = z.infer<typeof createLeagueInputSchema>
@@ -153,6 +169,15 @@ export const leaguePreviewSchema = z.object({
   // Phase 3: buy-in (USDC base units, 6 decimals) + escrow address for paid leagues.
   buy_in_lamports: z.number().int().min(0).default(0),
   on_chain_address: walletAddressSchema.nullable().default(null),
+  // Phase 7: ledger leagues (buy-in from the balance) + matchday range.
+  custody: z.enum(['none', 'ledger', 'onchain']).default('none'),
+  asset: z.string().nullable().default(null),
+  competition_name: z.string().nullable().default(null),
+  matchday_from: z.number().int().nullable().default(null),
+  matchday_to: z.number().int().nullable().default(null),
+  lock_at: z.string().nullable().default(null),
+  join_open: z.boolean().default(true),
+  pool: z.number().int().nullable().default(null),
 })
 
 export type LeaguePreview = z.infer<typeof leaguePreviewSchema>

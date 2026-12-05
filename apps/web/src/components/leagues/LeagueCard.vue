@@ -59,6 +59,11 @@ const avatarSeed = computed(() => props.id ?? props.name)
 const displayName = computed(() => props.name.trim() || 'Deine Liga')
 const tag = computed(() => (props.to ? 'RouterLink' : 'div'))
 
+// Previews carry only a count (no member list) — don't claim "none" when there are some.
+const memberLabel = computed(() => {
+  if (props.memberCount <= 0) return 'Noch keine Mitglieder'
+  return props.memberCount === 1 ? '1 Mitglied' : `${props.memberCount} Mitglieder`
+})
 const isPaid = computed(() => (props.buyIn ?? 0) > 0)
 const buyInLabel = computed(() => formatUsdc(props.buyIn ?? 0))
 const paidStatus = computed<LeagueStatus | null>(() =>
@@ -102,7 +107,7 @@ const paidStatus = computed<LeagueStatus | null>(() =>
 
     <div class="mt-4 flex items-center justify-between gap-3">
       <AvatarStack v-if="members.length" :members="members" :size="26" />
-      <span v-else class="text-xs text-(--color-ink-faint)">Noch keine Mitglieder</span>
+      <span v-else class="text-xs text-(--color-ink-faint)">{{ memberLabel }}</span>
 
       <div class="flex shrink-0 items-center gap-1.5">
         <span
