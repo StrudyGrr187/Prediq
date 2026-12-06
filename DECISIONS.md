@@ -520,3 +520,25 @@ Architektur im Detail: `docs/HYBRID-WALLET.md`. Mit Codex in drei Runden abgesti
     - Mail-Vorlagen und eigene Absender gibt es im Free-Plan nur mit eigenem SMTP. Ohne ihn
       erreichen Login-Links nur Mitglieder der Supabase-Organisation; Fremde melden sich per
       Google an.
+20. **Startseite für Gäste und Absage-Hinweise (2026-12-06).**
+    - `/` zeigt Gästen eine Startseite (`LandingView`), Angemeldeten wie bisher die Übersicht
+      (`HomeView` entscheidet nach `auth.ready`; beide asynchron geladen, damit Gäste den
+      Dashboard-Code nicht laden und umgekehrt). Optik im Stil großer Sportwetten-Seiten,
+      aber nur mit den bestehenden Tokens — keine neuen Farben.
+    - Die Live-Leiste liest `fixtures` direkt (für Gäste lesbar, keine Ligen- oder
+      Mitgliederdaten) und lädt alle 20 s neu: laufende Spiele, dann die nächsten Anstöße,
+      dann frische Endstände. Die Hero-Grafik ist als „Beispiel“ markiert und erfindet
+      keine echten Ligen oder Beträge. Google erscheint im Text nur, wenn der Auth-Server
+      den Anbieter als aktiv meldet (wie im Anmeldefenster) — sonst verspräche die Seite einen
+      Login, den es nicht gibt (Codex-Fund, Runde 2).
+    - Animationen per CSS statt GSAP (nicht installiert, für eine Schwebe-/Pop-Animation
+      unnötig). Bei `prefers-reduced-motion` stehen sie still — die globale Regel kürzt
+      nur die Dauer, Endlos-Schleifen hätten dann geflackert.
+    - Bezahl-Ligen werden beim ersten Anpfiff abgesagt, wenn weniger Mitglieder als
+      Gewinnränge (mindestens 2) dabei sind. Das stand nirgends — die erste Cloud-Liga
+      wurde so abgesagt. Jetzt warnen der Wizard (vor dem Anlegen) und die Liga-Seite
+      („Noch N Mitspieler nötig“ mit Einladen-Knopf). Eine abgesagte Liga nennt nur die
+      Zahlen („1 von mindestens 3“), nicht die Ursache: Die Liga speichert keinen Grund, und
+      auch Ersteller oder Admin können absagen (Codex-Fund).
+    - `prefers-reduced-motion` setzt jetzt global `animation-iteration-count: 1` — vorher
+      flackerten alle Endlos-Animationen (Skeleton-Pulsieren, Live-Punkte) in der ganzen App.

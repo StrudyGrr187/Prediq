@@ -441,6 +441,7 @@ async function onRemove(userId: string) {
         :money="money.data.value"
         :current-user-id="currentUserId"
         class="mt-6"
+        @invite="sheetOpen = true"
       />
       <PoolPanel
         v-else-if="isOnchainPaid && pool.data.value"

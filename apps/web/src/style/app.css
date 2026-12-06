@@ -35,6 +35,8 @@
     *::before,
     *::after {
       animation-duration: 0.01ms !important;
+      /* Without this, infinite loops (skeleton pulse, live dots) flicker. */
+      animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
     }
   }

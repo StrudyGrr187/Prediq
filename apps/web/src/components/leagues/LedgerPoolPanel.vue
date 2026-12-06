@@ -2,12 +2,14 @@
 import { computed } from 'vue'
 import { formatUsdc, type LeagueMoney } from '@prediq/shared'
 import { displayName, formatDateTime } from '@/lib/format'
+import Btn from '@/components/Btn.vue'
 
 /**
  * Prize pool of a ledger league: buy-ins sit in the league's pool account and
  * are paid straight into the winners' balances after the last match — no claim.
  */
 const props = defineProps<{ money: LeagueMoney; currentUserId: string | null }>()
+const emit = defineEmits<{ invite: [] }>()
 
 /** Same rule as settlement: floor per tier, the remainder goes to first place. */
 const tiers = computed(() => {
@@ -34,6 +36,11 @@ const headline = computed(() => {
   if (cancelled.value) return props.money.buy_in * props.money.member_count
   return props.money.pool
 })
+// Same rule as the lifecycle job: fewer members than payout tiers (min. 2) at
+// the first kickoff cancels the league and refunds everyone.
+const minMembers = computed(() => Math.max(props.money.payout_splits.length, 2))
+const missing = computed(() => Math.max(minMembers.value - props.money.member_count, 0))
+const needsPlayers = computed(() => props.money.status === 'open' && missing.value > 0)
 const myPayout = computed(
   () => props.money.payouts.find((p) => p.user_id === props.currentUserId) ?? null,
 )
@@ -60,9 +67,34 @@ const myPayout = computed(
       class="mb-5 rounded-(--radius-control) bg-white/5 p-4 text-sm text-(--color-ink-dim)"
       role="status"
     >
-      Die Liga wurde abgesagt. Dein Einsatz ist zurück in deiner
+      <!-- The league row has no cancel reason (creator, admin or the kickoff check),
+           so state the fact, not the cause. -->
+      <template v-if="money.member_count < minMembers">
+        Die Liga wurde abgesagt. Für den Start fehlten Mitspieler: {{ money.member_count }} von
+        mindestens {{ minMembers }}.
+      </template>
+      <template v-else>Die Liga wurde abgesagt.</template>
+      Dein Einsatz ist zurück in deiner
       <RouterLink to="/kasse" class="underline hover:text-(--color-ink)">Kasse</RouterLink>.
     </p>
+    <div
+      v-else-if="needsPlayers"
+      class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-control) border border-(--color-accent)/35 bg-(--color-accent-soft) p-4 text-sm"
+      role="status"
+    >
+      <div class="min-w-0 flex-1 basis-64">
+        <p class="font-semibold">Noch {{ missing }} Mitspieler nötig</p>
+        <p class="mt-0.5 text-(--color-ink-dim)">
+          Sonst wird die Liga beim ersten Anpfiff<template v-if="money.lock_at">
+            ({{ formatDateTime(money.lock_at) }})</template
+          >
+          abgesagt, und alle bekommen ihren Einsatz zurück.
+        </p>
+      </div>
+      <Btn variant="primary" size="sm" class="shrink-0" @click="emit('invite')">
+        Freunde einladen
+      </Btn>
+    </div>
 
     <div class="flex flex-wrap items-end justify-between gap-4">
       <div>
@@ -127,9 +159,12 @@ const myPayout = computed(
         </p>
       </div>
     </div>
-    <p v-if="money.status === 'open'" class="mt-3 text-xs text-(--color-ink-faint)">
-      Startet mit dem ersten Anpfiff. Sind dann weniger als {{ money.payout_splits.length }}
-      dabei, wird die Liga abgesagt und alle bekommen ihren Einsatz zurück.
+    <p
+      v-if="money.status === 'open' && !needsPlayers"
+      class="mt-3 text-xs text-(--color-ink-faint)"
+    >
+      Startet mit dem ersten Anpfiff. Sind dann weniger als {{ minMembers }} dabei, wird die Liga
+      abgesagt und alle bekommen ihren Einsatz zurück.
     </p>
     <p v-else-if="money.status === 'live'" class="mt-3 text-xs text-(--color-ink-faint)">
       Nach dem letzten Spiel wird automatisch ausgezahlt — direkt in die Kasse.

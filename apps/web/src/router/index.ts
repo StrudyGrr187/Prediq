@@ -17,7 +17,8 @@ export const router = createRouter({
     {
       path: '/',
       name: 'dashboard',
-      component: () => import('@/views/DashboardView.vue'),
+      // Guests get the start page, signed-in users their dashboard.
+      component: () => import('@/views/HomeView.vue'),
       meta: { title: 'Übersicht' },
     },
     {

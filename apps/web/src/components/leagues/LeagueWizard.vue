@@ -153,8 +153,8 @@ function stepBuyIn(delta: number) {
   const next = Math.round((form.buyInUsdc + delta) * 100) / 100
   form.buyInUsdc = Math.min(1000, Math.max(0.5, next))
 }
-// A paid league needs at least one slot per payout tier.
-const minMembers = computed(() => (isPaid.value ? DEFAULT_PAYOUT_SPLITS.length : 2))
+// Same rule as league_lock_internal: one member per payout tier, at least 2.
+const minMembers = computed(() => (isPaid.value ? Math.max(DEFAULT_PAYOUT_SPLITS.length, 2) : 2))
 
 const ruleset = computed<ScoringRuleset>(() =>
   form.presetKey === 'custom' ? form.custom : SCORING_PRESETS[form.presetKey],
@@ -550,6 +550,15 @@ const mobilePreviewOpen = ref(false)
                     </div>
                     <p class="text-xs text-(--color-ink-faint)">
                       Verteilung {{ payoutPreview }} % — Platz 1 bekommt den größten Anteil.
+                    </p>
+                    <p
+                      class="rounded-(--radius-control) border border-(--color-accent)/35 bg-(--color-accent-soft) px-3 py-2 text-xs text-(--color-ink-dim)"
+                    >
+                      <span class="font-semibold text-(--color-ink)"
+                        >Mindestens {{ minMembers }} Mitspieler bis zum ersten Anpfiff.</span
+                      >
+                      Sind es weniger, wird die Liga abgesagt und alle bekommen ihren Einsatz
+                      zurück.
                     </p>
                   </div>
 
